@@ -36,7 +36,7 @@
  * details matter (found under a headless KWin): the window must be shown before it is made layered,
  * or Wine never draws it, and its alpha must be 1, not 0, or KWin asks it for no frame. Without a
  * usable picture the preview is a card with the document's name. If the file C:\swtaskbar.log
- * exists, what happened to the pictures is appended to it. Test: tools/tests/thumbharness.py.
+ * exists, what happened to the pictures is appended to it. Test: tools/debug/thumbharness.py.
  *
  * Recent documents. The Recent list (the R key, the Welcome dialog) opens a document by posting
  * the frame MFC's WM_COMMAND ID_FILE_MRU_FILE1 + n, and SOLIDWORKS ignored it under Wine: the
@@ -836,6 +836,233 @@ static BOOL is_main_frame(HWND hwnd)
            !wcsncmp(cls, L"Afx:", 4) && InternalGetWindowText(hwnd, title, ARRAYSIZE(title)) && wcsstr(title, L"SOLIDWORKS");
 }
 
+/* SOLIDWORKS' small floating tool windows (Measure, ...) are MFC mini frames whose layout puts the top
+   toolbars at client y = -12 (directly above the selection list, whose position comes from the dialog
+   template), so under Wine the toolbar's buttons were cut off at the top. SOLIDWORKS also sizes these
+   windows for a tool-window (small) caption, as MFC mini frames normally have, but they have a normal
+   one, so the bottom was cut off too (the selection box when collapsed, the last results line when
+   expanded). After SOLIDWORKS lays the window out, the controls are moved down and a control that
+   reached the bottom is shortened by the same amount; whenever SOLIDWORKS sizes the window, it is made
+   taller by the shift plus the caption difference. A resize the user makes is left alone. The extra
+   height is taken back before the window closes, so SOLIDWORKS saves and restores its own size and the
+   window does not grow on each open. */
+static const WCHAR prop_mini[] = L"swtaskbar.mini", prop_mini_dy[] = L"swtaskbar.mini.dy",
+                   prop_mini_grown[] = L"swtaskbar.mini.grown", prop_mini_own[] = L"swtaskbar.mini.own",
+                   prop_mini_y[] = L"swtaskbar.mini.y", prop_mini_sw[] = L"swtaskbar.mini.sw", prop_tb[] = L"swtaskbar.tb";
+/* The last height this code gave the window when resizable (expanded). SOLIDWORKS reads the expanded
+   height when the window collapses, asks for it again when it expands, and saves it at exit when the
+   window is collapsed; that height already includes the extra and must not be made taller once more.
+   Kept in the registry (per window name, such as "Measure") because it outlives the window and the session. */
+static const WCHAR mini_key[] = L"Software\\swtaskbar\\MiniFrameHeights";
+
+static void mini_name(HWND hwnd, WCHAR *name, int len)
+{
+    WCHAR *dash;
+    if (!InternalGetWindowText(hwnd, name, len)) name[0] = 0;
+    if ((dash = wcsstr(name, L" - "))) *dash = 0;
+}
+
+static int mini_total(HWND hwnd)
+{
+    WCHAR name[128];
+    DWORD v = 0, size = sizeof(v);
+    mini_name(hwnd, name, ARRAYSIZE(name));
+    return name[0] && !RegGetValueW(HKEY_CURRENT_USER, mini_key, name, RRF_RT_REG_DWORD, NULL, &v, &size) ? (int)v : 0;
+}
+
+static void set_mini_total(HWND hwnd, int height)
+{
+    WCHAR name[128];
+    DWORD v = height;
+    mini_name(hwnd, name, ARRAYSIZE(name));
+    if (name[0] && v != (DWORD)mini_total(hwnd)) RegSetKeyValueW(HKEY_CURRENT_USER, mini_key, name, REG_DWORD, &v, sizeof(v));
+}
+
+/* how much taller the window's normal caption is than the tool-window caption SOLIDWORKS sized it for */
+static int caption_extra(HWND hwnd)
+{
+    LONG style = GetWindowLongW(hwnd, GWL_STYLE), ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    RECT normal = { 0, 0, 0, 0 }, tool = { 0, 0, 0, 0 };
+    if (ex & WS_EX_TOOLWINDOW) return 0;
+    AdjustWindowRectEx(&normal, style, FALSE, ex);
+    AdjustWindowRectEx(&tool, style, FALSE, ex | WS_EX_TOOLWINDOW);
+    return max(0, (int)((normal.bottom - normal.top) - (tool.bottom - tool.top)));
+}
+
+/* the controls sit in a dialog (#32770) that fills the frame: look at children of the frame and of
+   its direct children, and shift the children of the one container that has controls above its top */
+struct shift { HWND root, container; int dy, min_y, bottom; };
+
+static BOOL CALLBACK find_top_child(HWND child, LPARAM lp)
+{
+    struct shift *sh = (struct shift *)lp;
+    HWND parent = GetParent(child);
+    RECT r;
+    POINT pt;
+    if ((parent != sh->root && GetParent(parent) != sh->root) || !IsWindowVisible(child) || !GetWindowRect(child, &r)) return TRUE;
+    pt.x = r.left, pt.y = r.top;
+    ScreenToClient(parent, &pt);
+    if (pt.y < sh->min_y) sh->min_y = pt.y, sh->container = parent;
+    return TRUE;
+}
+
+/* moves a child down, unless it is still where this code put it last time (SOLIDWORKS did not place it
+   again); a visible child that reached the bottom of a resizable window is shortened instead of pushed out */
+static BOOL CALLBACK move_child(HWND child, LPARAM lp)
+{
+    struct shift *sh = (struct shift *)lp;
+    RECT r;
+    POINT pt;
+    int h, cut = 0;
+    if (GetParent(child) != sh->container || !GetWindowRect(child, &r)) return TRUE;
+    pt.x = r.left, pt.y = r.top;
+    ScreenToClient(sh->container, &pt);
+    if ((INT_PTR)GetPropW(child, prop_mini_y) == pt.y + 0x8000) return TRUE;
+    h = r.bottom - r.top;
+    if (sh->bottom && IsWindowVisible(child) && pt.y + h <= sh->bottom && pt.y + h + sh->dy > sh->bottom)
+        cut = min(pt.y + h + sh->dy - sh->bottom, h);
+    SetWindowPos(child, NULL, pt.x, pt.y + sh->dy, r.right - r.left, h - cut, SWP_NOZORDER | SWP_NOACTIVATE | (cut ? 0 : SWP_NOSIZE));
+    SetPropW(child, prop_mini_y, (HANDLE)(INT_PTR)(pt.y + sh->dy + 0x8000));
+    return TRUE;
+}
+
+/* resizes the frame by delta without the WM_WINDOWPOSCHANGING adjustment below */
+static void mini_resize(HWND hwnd, int delta)
+{
+    RECT r;
+    if (!delta || !GetWindowRect(hwnd, &r)) return;
+    SetPropW(hwnd, prop_mini_own, (HANDLE)1);
+    SetWindowPos(hwnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top + delta, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    RemovePropW(hwnd, prop_mini_own);
+    if (delta > 0 && (GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME) && GetWindowRect(hwnd, &r)) set_mini_total(hwnd, r.bottom - r.top);
+}
+
+static LRESULT CALLBACK mini_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    WNDPROC proc = GetPropW(hwnd, prop_mini);
+    int grown = (int)(INT_PTR)GetPropW(hwnd, prop_mini_grown), need;
+    BOOL fixed = !(GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME), first = !GetPropW(hwnd, prop_mini_dy);
+    struct shift sh = { hwnd, NULL, 0, 0, 0 };
+    WINDOWPOS *pos;
+    LRESULT ret;
+    RECT r;
+
+    switch (msg)
+    {
+    case WM_STYLECHANGED:   /* SOLIDWORKS collapsing or expanding the window: it sizes it next */
+        if (wp == GWL_STYLE) SetPropW(hwnd, prop_mini_sw, (HANDLE)1);
+        break;
+    case WM_WINDOWPOSCHANGING:   /* the window being resized */
+        pos = (WINDOWPOS *)lp;
+        if (pos->flags & SWP_NOSIZE || GetPropW(hwnd, prop_mini_own) || !GetWindowRect(hwnd, &r) || pos->cy == r.bottom - r.top) break;
+        /* the user can only resize a resizable window, and SOLIDWORKS changes the style before it sizes one */
+        need = (int)(INT_PTR)GetPropW(hwnd, prop_mini_dy) + caption_extra(hwnd);
+        if (!(fixed || RemovePropW(hwnd, prop_mini_sw))) grown = 0;
+        else if (!fixed && pos->cy == mini_total(hwnd)) grown = need;   /* already includes it */
+        else
+        {
+            grown = need;
+            pos->cy += grown;
+            if (!fixed) set_mini_total(hwnd, pos->cy);
+        }
+        SetPropW(hwnd, prop_mini_grown, (HANDLE)(INT_PTR)grown);
+        break;
+    case WM_SIZE:
+        ret = CallWindowProcW(proc, hwnd, msg, wp, lp);   /* SOLIDWORKS lays the children out */
+        EnumChildWindows(hwnd, find_top_child, (LPARAM)&sh);
+        if (sh.min_y >= 0) return ret;
+        sh.dy = -sh.min_y;
+        if (GetClientRect(sh.container, &r)) sh.bottom = r.bottom;
+        EnumChildWindows(hwnd, move_child, (LPARAM)&sh);
+        SetPropW(hwnd, prop_mini_dy, (HANDLE)(INT_PTR)sh.dy);
+        need = sh.dy + caption_extra(hwnd);
+        if (grown < need && (fixed || first))   /* first layout (or SOLIDWORKS sized it before the shift was known) */
+        {
+            SetPropW(hwnd, prop_mini_grown, (HANDLE)(INT_PTR)need);
+            mini_resize(hwnd, need - grown);
+        }
+        return ret;
+    case WM_SHOWWINDOW:
+        if (wp) break;
+        /* fall through */
+    case WM_CLOSE:
+    case WM_DESTROY:   /* SOLIDWORKS saves the window's size: give it back its own */
+        if (!grown) break;
+        RemovePropW(hwnd, prop_mini_grown);
+        mini_resize(hwnd, -grown);
+        break;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)proc);
+        RemovePropW(hwnd, prop_mini);
+        RemovePropW(hwnd, prop_mini_dy);
+        RemovePropW(hwnd, prop_mini_grown);
+        RemovePropW(hwnd, prop_mini_sw);
+        break;
+    }
+    return CallWindowProcW(proc, hwnd, msg, wp, lp);
+}
+
+/* The top-right toolbar of Measure (pin, collapse/expand) never drew under Wine, so the arrow that
+   expands the window could not be seen: when the toolbar asks its parent before painting
+   (NM_CUSTOMDRAW, CDDS_PREPAINT), SOLIDWORKS leaves the toolbar's DC clipped to nothing. That clip is
+   removed again, so the toolbar draws its buttons. */
+static LRESULT CALLBACK container_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    WNDPROC proc = GetPropW(hwnd, prop_tb);
+    NMCUSTOMDRAW *cd = (NMCUSTOMDRAW *)lp;
+    WCHAR cls[32];
+    LRESULT ret;
+    RECT r;
+
+    switch (msg)
+    {
+    case WM_NOTIFY:
+        if (cd->hdr.code != NM_CUSTOMDRAW || cd->dwDrawStage != CDDS_PREPAINT) break;
+        ret = CallWindowProcW(proc, hwnd, msg, wp, lp);
+        if (GetClipBox(cd->hdc, &r) == NULLREGION && GetClassNameW(cd->hdr.hwndFrom, cls, ARRAYSIZE(cls)) &&
+            !wcscmp(cls, L"ToolbarWindow32"))
+            SelectClipRgn(cd->hdc, NULL);
+        return ret;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)proc);
+        RemovePropW(hwnd, prop_tb);
+        break;
+    }
+    return CallWindowProcW(proc, hwnd, msg, wp, lp);
+}
+
+static BOOL CALLBACK subclass_container(HWND child, LPARAM lp)
+{
+    WCHAR cls[32];
+    HWND parent = GetParent(child);
+    if (parent && parent != (HWND)lp && !GetPropW(parent, prop_tb) && GetClassNameW(child, cls, ARRAYSIZE(cls)) &&
+        !wcscmp(cls, L"ToolbarWindow32"))
+    {
+        SetPropW(parent, prop_tb, (HANDLE)SetWindowLongPtrW(parent, GWLP_WNDPROC, (LONG_PTR)container_proc));
+        RedrawWindow(parent, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+    return TRUE;
+}
+
+/* an MFC mini frame of the program: owned by the main frame, with a caption */
+static BOOL is_mini_frame(HWND hwnd, HWND main)
+{
+    WCHAR cls[8];
+    LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+    return hwnd && hwnd != main && !GetParent(hwnd) && GetWindow(hwnd, GW_OWNER) == main &&
+           (style & WS_CAPTION) == WS_CAPTION && GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) && !wcsncmp(cls, L"Afx:", 4);
+}
+
+static void subclass_mini_frame(HWND hwnd)
+{
+    RECT r;
+    if (GetPropW(hwnd, prop_mini)) return;
+    SetPropW(hwnd, prop_mini, (HANDLE)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)mini_proc));
+    EnumChildWindows(hwnd, subclass_container, (LPARAM)hwnd);
+    /* lay it out once more now, through the subclass */
+    if (GetClientRect(hwnd, &r)) SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(r.right, r.bottom));
+}
+
 static LRESULT CALLBACK mru_hook(int code, WPARAM removed, LPARAM lp)
 {
     static HWND frame;
@@ -848,6 +1075,9 @@ static LRESULT CALLBACK mru_hook(int code, WPARAM removed, LPARAM lp)
     if (code == HC_ACTION && (!frame || !IsWindow(frame)) && msg->hwnd &&
         is_main_frame(root = GetAncestor(msg->hwnd, GA_ROOT)))
         subclass_frame(frame = root);
+    if (code == HC_ACTION && frame && msg->hwnd && (root = GetAncestor(msg->hwnd, GA_ROOT)) != frame &&
+        !GetPropW(root, prop_mini) && is_mini_frame(root, frame))
+        subclass_mini_frame(root);
 
     if (code == HC_ACTION && removed == PM_REMOVE && msg->message == WM_COMMAND && !msg->lParam &&
         !HIWORD(msg->wParam) && (id = LOWORD(msg->wParam)) >= MRU_FIRST && id <= MRU_LAST &&
