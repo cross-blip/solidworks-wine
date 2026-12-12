@@ -38,11 +38,20 @@
  * usable picture the preview is a card with the document's name. If the file C:\swtaskbar.log
  * exists, what happened to the pictures is appended to it. Test: tools/tests/thumbharness.py.
  *
+ * Recent documents. The Recent list (the R key, the Welcome dialog) opens a document by posting
+ * the frame MFC's WM_COMMAND ID_FILE_MRU_FILE1 + n, and SOLIDWORKS ignored it under Wine: the
+ * dialog closed and nothing opened, even with the command posted by hand. A WH_GETMESSAGE hook on
+ * the thread that created the taskbar object takes that command, looks up entry n+1 of the
+ * program's "Recent File List" (the SOLIDWORKS version key written most recently) and opens the
+ * file the way Explorer would (ShellExecute, which reaches the running SOLIDWORKS through its
+ * file association), then drops the command.
+ *
  * Built by build-pe.sh with MinGW. Exports DllGetClassObject, DllCanUnloadNow. */
 #define COBJMACROS
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <dwmapi.h>
 
@@ -631,6 +640,66 @@ static HRESULT WINAPI factory_QueryInterface(IClassFactory *iface, REFIID riid, 
 static ULONG WINAPI factory_AddRef(IClassFactory *iface) { return 2; }
 static ULONG WINAPI factory_Release(IClassFactory *iface) { return 1; }
 
+
+/* ---- Recent documents: open MFC's "recent file n" command ourselves ---- */
+#define MRU_FIRST 0xe110   /* ID_FILE_MRU_FILE1 */
+#define MRU_LAST  0xe12f   /* ID_FILE_MRU_LAST */
+static HHOOK mru_hook_handle;
+
+/* entry n (1-based) of the most recently written HKCU\Software\SolidWorks\<version>\Recent File List */
+static BOOL recent_file(UINT n, WCHAR *path, DWORD size)
+{
+    WCHAR name[256], value[16], best[256] = L"";
+    FILETIME newest = {0}, ft;
+    HKEY root, key;
+    DWORD i, len, bytes;
+    BOOL ok = FALSE;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\SolidWorks", 0, KEY_READ, &root)) return FALSE;
+    for (i = 0; len = ARRAYSIZE(name), !RegEnumKeyExW(root, i, name, &len, NULL, NULL, NULL, NULL); i++)
+    {
+        if (len + 18 >= ARRAYSIZE(name)) continue;
+        lstrcatW(name, L"\\Recent File List");
+        if (RegOpenKeyExW(root, name, 0, KEY_READ, &key)) continue;
+        if (!RegQueryInfoKeyW(key, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &ft) &&
+            CompareFileTime(&ft, &newest) > 0)
+        {
+            newest = ft;
+            lstrcpyW(best, name);
+        }
+        RegCloseKey(key);
+    }
+    if (best[0] && !RegOpenKeyExW(root, best, 0, KEY_READ, &key))
+    {
+        wsprintfW(value, L"File%u", n);
+        bytes = size * sizeof(WCHAR);
+        ok = !RegGetValueW(key, NULL, value, RRF_RT_REG_SZ, NULL, path, &bytes) && path[0];
+        RegCloseKey(key);
+    }
+    RegCloseKey(root);
+    return ok;
+}
+
+static LRESULT CALLBACK mru_hook(int code, WPARAM removed, LPARAM lp)
+{
+    MSG *msg = (MSG *)lp;
+    WCHAR path[2 * MAX_PATH];
+    UINT id;
+
+    if (code == HC_ACTION && removed == PM_REMOVE && msg->message == WM_COMMAND && !msg->lParam &&
+        !HIWORD(msg->wParam) && (id = LOWORD(msg->wParam)) >= MRU_FIRST && id <= MRU_LAST &&
+        msg->hwnd && !GetParent(msg->hwnd) && recent_file(id - MRU_FIRST + 1, path, ARRAYSIZE(path)) &&
+        GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES &&
+        (INT_PTR)ShellExecuteW(msg->hwnd, NULL, path, NULL, NULL, SW_SHOWNORMAL) > 32)
+        msg->message = WM_NULL;   /* opened: SOLIDWORKS must not see the command too */
+    return CallNextHookEx(NULL, code, removed, lp);
+}
+
+static void install_mru_hook(void)
+{
+    if (!mru_hook_handle) mru_hook_handle = SetWindowsHookExW(WH_GETMESSAGE, mru_hook, NULL, GetCurrentThreadId());
+}
+
 static HRESULT WINAPI factory_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **ppv)
 {
     HRESULT (WINAPI *get_class)(REFCLSID, REFIID, void **);
@@ -641,6 +710,7 @@ static HRESULT WINAPI factory_CreateInstance(IClassFactory *iface, IUnknown *out
 
     *ppv = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
+    install_mru_hook();   /* SOLIDWORKS creates the taskbar object on its GUI thread */
     if (!(wine = LoadLibraryW(L"explorerframe.dll")) ||
         !(get_class = (void *)GetProcAddress(wine, "DllGetClassObject"))) return CLASS_E_CLASSNOTAVAILABLE;
     if (FAILED(hr = get_class(&CLSID_TaskbarList, &IID_IClassFactory, (void **)&cf))) return hr;

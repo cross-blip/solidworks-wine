@@ -39,7 +39,7 @@ EXPORTS
 EOF
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
     x86_64-w64-mingw32-gcc -O2 -Wall -shared -s -static-libgcc -Wl,--no-insert-timestamp -o build/swtaskbar.dll \
-        swtaskbar.c build/swtaskbar.def -lole32 -luuid -luser32 -lgdi32
+        swtaskbar.c build/swtaskbar.def -lole32 -luuid -luser32 -lgdi32 -lshell32 -ladvapi32
 ls -l build/swtaskbar.dll
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
     x86_64-w64-mingw32-gcc -O2 -Wall -s -municode -mwindows -static-libgcc -Wl,--no-insert-timestamp -o build/swopenfolder.exe \

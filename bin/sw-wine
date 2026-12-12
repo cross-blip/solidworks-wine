@@ -410,4 +410,18 @@ fi
 [ -z "$SRV" ] && [ -n "$LAYOUT" ] && [ "${1:-}" = wine ] && [ -d "$WINEPREFIX" ] && echo "$LAYOUT" > "$WINEPREFIX/.sw-layout"
 [ -n "$SRV" ] && [ "$(readlink "/proc/$SRV/ns/user")" != "$(readlink /proc/self/ns/user)" ] &&
     { exec 9<"/proc/$SRV/ns/user" && USERNS=(--userns 9); } 2>/dev/null
+# Linux file associations for SOLIDWORKS documents (double-click in the file manager, its "Show in
+# Folder"). Wine's menu builder made them once, but they were gone after a later prefix update, and
+# then the file manager asked which program to use. Re-create any that are missing, through this
+# wrapper, opening in the running SOLIDWORKS via its own file association (as Explorer would).
+if [ "${1:-}" = wine ] && [ -d "$HOME/.local/share/applications" ] && [ -e "$WINEPREFIX/system.reg" ]; then
+    ASSOC_NEW=
+    for t in sldprt:SldPart.Document sldasm:SldAssem.Document slddrw:SldDraw.Document; do
+        f="$HOME/.local/share/applications/wine-extension-${t%%:*}.desktop"
+        [ -e "$f" ] && continue
+        printf '[Desktop Entry]\nType=Application\nName=SOLIDWORKS\nMimeType=application/x-wine-extension-%s;\nExec=env "WINEPREFIX=%s" %s wine start /ProgIDOpen "%s" %%f\nNoDisplay=true\nStartupNotify=true\n' \
+            "${t%%:*}" "$WINEPREFIX" "$(readlink -f "$0")" "${t#*:}" > "$f" && ASSOC_NEW=1
+    done
+    [ -n "$ASSOC_NEW" ] && command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
+fi
 exec bwrap "${USERNS[@]}" --dev-bind / / "${BINDS[@]}" -- "$@"
