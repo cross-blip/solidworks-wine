@@ -45,6 +45,9 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w 
     x86_64-w64-mingw32-gcc -O2 -Wall -s -municode -mwindows -static-libgcc -Wl,--no-insert-timestamp -o build/swopenfolder.exe \
         swopenfolder.c -lshell32
 ls -l build/swopenfolder.exe
+podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/swmonitors.exe swmonitors.c -luser32
+ls -l build/swmonitors.exe
 # autoattach.exe: lets keyboard focus reach embedded WebView2 pages (the Installation Manager's
 # serial boxes); see docs/INSTALL-STANDALONE.md
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \

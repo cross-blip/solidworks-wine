@@ -44,7 +44,8 @@
  * the thread that created the taskbar object takes that command, looks up entry n+1 of the
  * program's "Recent File List" (the SOLIDWORKS version key written most recently) and opens the
  * file the way Explorer would (ShellExecute, which reaches the running SOLIDWORKS through its
- * file association), then drops the command.
+ * file association), then drops the command. The same hook subclasses the main frame as soon as it
+ * sees it (before any document is open) for the display handling described at fit_to_monitor.
  *
  * Built by build-pe.sh with MinGW. Exports DllGetClassObject, DllCanUnloadNow. */
 #define COBJMACROS
@@ -58,6 +59,8 @@
 static const WCHAR prop_frame[] = L"swtaskbar.frame", prop_proc[] = L"swtaskbar.proc";
 static const WCHAR prop_active[] = L"swtaskbar.active";    /* on the frame: the active document's proxy */
 static const WCHAR prop_title[] = L"swtaskbar.title";      /* on the frame: its own title, when reordered */
+static const WCHAR prop_monitor[] = L"swtaskbar.monitor";  /* on the frame: the monitor it last settled on */
+static const WCHAR prop_wasmax[] = L"swtaskbar.wasmax";    /* on the frame: maximized before this drag */
 
 struct taskbar
 {
@@ -413,6 +416,121 @@ static BOOL drag_restore(HWND hwnd, POINT *pt)
     return !IsZoomed(hwnd);
 }
 
+/* Moving between displays. Wine leaves the window as it was: a maximized window dragged from the
+   3440 px display kept a 2/3 size wider than the 1920 px one. Once a move has settled (no button held)
+   on another monitor, the frame is fitted to the monitor it is on: maximized again if it was maximized,
+   otherwise shrunk to fit and centred if it no longer fits, or pulled back on screen. A display being
+   plugged in or unplugged is left to the window manager (tools/sw-displays.js, a KWin script): Wine
+   keeps its old idea of the screens after such a change, so placement from in here would be wrong. */
+#define FIT_TIMER 0x5357f17   /* timer ids on the frame; SOLIDWORKS' own are small numbers */
+
+/* the monitor's work area; Wine takes it from _NET_WORKAREA, which KWin gives as one rectangle over all
+   monitors, so a monitor outside that rectangle (the laptop below the large display's panel) lost most
+   of its height. shortcut: with two or more monitors, a work area that cuts more than 15 % of its monitor
+   is taken as wrong and the whole monitor is used; upgrade if Wine gets per-monitor work areas
+   (_GTK_WORKAREAS_D0) from KWin. With one monitor the work area is right: after a display is unplugged
+   Wine can keep the old monitor size for a while, but the work area follows the remaining display. */
+static RECT monitor_work_area(HMONITOR mon)
+{
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoW(mon, &mi);
+    if (GetSystemMetrics(SM_CMONITORS) < 2) return mi.rcWork;
+    if ((mi.rcWork.bottom - mi.rcWork.top) * 100 < (mi.rcMonitor.bottom - mi.rcMonitor.top) * 85 ||
+        (mi.rcWork.right - mi.rcWork.left) * 100 < (mi.rcMonitor.right - mi.rcMonitor.left) * 85)
+        return mi.rcMonitor;
+    return mi.rcWork;
+}
+
+static void fit_to_monitor(HWND hwnd, HMONITOR mon, BOOL maximize)
+{
+    WINDOWPLACEMENT place = { sizeof(place) };
+    RECT work = monitor_work_area(mon), r;
+    int ww = work.right - work.left, wh = work.bottom - work.top, w, h;
+
+    if (!GetWindowRect(hwnd, &r) || !GetWindowPlacement(hwnd, &place)) return;
+    if (maximize)
+    {
+        /* normal size 2/3 of this monitor, centred, then maximized on it */
+        w = ww * 2 / 3, h = wh * 2 / 3;
+        SetRect(&place.rcNormalPosition, work.left + (ww - w) / 2, work.top + (wh - h) / 2, 0, 0);
+        place.rcNormalPosition.right = place.rcNormalPosition.left + w;
+        place.rcNormalPosition.bottom = place.rcNormalPosition.top + h;
+        if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);   /* Wine maximizes on the normal position's monitor */
+        place.showCmd = SW_SHOWMAXIMIZED;
+        place.flags = 0;
+        SetWindowPlacement(hwnd, &place);
+        return;
+    }
+    w = min(r.right - r.left, ww), h = min(r.bottom - r.top, wh);
+    if (w < r.right - r.left || h < r.bottom - r.top)
+    {
+        /* too large for this monitor: 90 % of it at most, centred */
+        w = min(w, ww * 9 / 10), h = min(h, wh * 9 / 10);
+        SetWindowPos(hwnd, NULL, work.left + (ww - w) / 2, work.top + (wh - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    else if (r.left < work.left || r.top < work.top || r.right > work.right || r.bottom > work.bottom)
+        SetWindowPos(hwnd, NULL, min(max(r.left, work.left), work.right - w), min(max(r.top, work.top), work.bottom - h),
+                     0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+}
+
+/* Maximizing uses the work area too: SOLIDWORKS answers WM_GETMINMAXINFO with its monitor's work area
+   (and Wine's default would be the same), so on the laptop it maximized to 1920 x 719. When that work
+   area looks wrong (see monitor_work_area), the answer is changed to the right one. */
+static void fix_max_info(HWND hwnd, MINMAXINFO *mm)
+{
+    MONITORINFO mi = { sizeof(mi) };
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    RECT work;
+    int b;
+
+    if (!GetMonitorInfoW(mon, &mi)) return;
+    work = monitor_work_area(mon);
+    if (EqualRect(&work, &mi.rcWork)) return;   /* Wine has it right */
+    if (mm->ptMaxPosition.x == mi.rcWork.left - (b = mi.rcWork.left - mm->ptMaxPosition.x) && b >= 0 &&
+        mm->ptMaxPosition.y == mi.rcWork.top - b && mm->ptMaxSize.x == mi.rcWork.right - mi.rcWork.left + 2 * b &&
+        mm->ptMaxSize.y == mi.rcWork.bottom - mi.rcWork.top + 2 * b)
+        ;   /* SOLIDWORKS asked for exactly that work area (plus b px of border): use the right one */
+    else if ((b = mm->ptMaxSize.x - GetSystemMetrics(SM_CXSCREEN)) >= 0 && b == mm->ptMaxSize.y - GetSystemMetrics(SM_CYSCREEN) &&
+             mm->ptMaxPosition.x == -b / 2 && mm->ptMaxPosition.y == -b / 2)
+        b /= 2;   /* Wine's untouched default (primary monitor plus borders), which Wine would map to that work area */
+    else return;  /* the program wants something else */
+    mm->ptMaxPosition.x = work.left - b;
+    mm->ptMaxPosition.y = work.top - b;
+    mm->ptMaxSize.x = work.right - work.left + 2 * b;
+    mm->ptMaxSize.y = work.bottom - work.top + 2 * b;
+}
+
+/* SOLIDWORKS also sizes its maximized frame to the work area itself: a frame being placed exactly over a
+   monitor's wrong work area is placed over the right one instead */
+static void fix_window_pos(WINDOWPOS *pos)
+{
+    MONITORINFO mi = { sizeof(mi) };
+    RECT r, work;
+    HMONITOR mon;
+
+    if ((pos->flags & (SWP_NOSIZE | SWP_NOMOVE)) || pos->cx <= 0 || pos->cy <= 0) return;
+    SetRect(&r, pos->x, pos->y, pos->x + pos->cx, pos->y + pos->cy);
+    mon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+    if (!GetMonitorInfoW(mon, &mi) || !EqualRect(&r, &mi.rcWork)) return;
+    work = monitor_work_area(mon);
+    pos->x = work.left, pos->y = work.top, pos->cx = work.right - work.left, pos->cy = work.bottom - work.top;
+}
+
+/* a move or size change has settled: fit the frame if it now sits on another monitor */
+static DWORD display_changed;   /* tick count of the last WM_DISPLAYCHANGE */
+
+static void settle(HWND hwnd)
+{
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), last = GetPropW(hwnd, prop_monitor);
+    BOOL wasmax = RemovePropW(hwnd, prop_wasmax) != NULL;
+
+    /* right after a display change Wine's screens can be stale and the window manager is placing the
+       window (tools/sw-displays.js): only note where it is */
+    if (display_changed && GetTickCount() - display_changed < 8000) last = NULL;
+    if (last && mon != last && !IsIconic(hwnd)) fit_to_monitor(hwnd, mon, wasmax || IsZoomed(hwnd));
+    SetPropW(hwnd, prop_monitor, MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+}
+
 static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     POINT pt;
@@ -425,7 +543,34 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
     case WM_SYSCOMMAND:
         if ((wp & 0xfff0) == SC_MOVE && (wp & 0x0f) && IsZoomed(hwnd) && drag_restore(hwnd, &pt))
+        {
+            SetPropW(hwnd, prop_wasmax, (HANDLE)1);
             return CallWindowProcW(proc, hwnd, msg, wp, MAKELPARAM(pt.x, pt.y));
+        }
+        break;
+    case WM_WINDOWPOSCHANGED:
+        if (!(((WINDOWPOS *)lp)->flags & SWP_NOMOVE) || !(((WINDOWPOS *)lp)->flags & SWP_NOSIZE))
+            SetTimer(hwnd, FIT_TIMER, 400, NULL);
+        break;
+    case WM_WINDOWPOSCHANGING:
+        ret = CallWindowProcW(proc, hwnd, msg, wp, lp);
+        fix_window_pos((WINDOWPOS *)lp);
+        return ret;
+    case WM_DISPLAYCHANGE:
+        display_changed = GetTickCount() | 1;
+        break;
+    case WM_GETMINMAXINFO:
+        ret = CallWindowProcW(proc, hwnd, msg, wp, lp);
+        fix_max_info(hwnd, (MINMAXINFO *)lp);
+        return ret;
+    case WM_TIMER:
+        if (wp == FIT_TIMER)
+        {
+            if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) return 0;   /* still dragging: the timer fires again */
+            KillTimer(hwnd, FIT_TIMER);
+            settle(hwnd);
+            return 0;
+        }
         break;
     case WM_SETTEXT:    /* the program sees and stores its own title first */
         HeapFree(GetProcessHeap(), 0, RemovePropW(hwnd, prop_title));
@@ -443,6 +588,8 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_NCDESTROY:
         SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)proc);
         RemovePropW(hwnd, prop_proc);
+        RemovePropW(hwnd, prop_monitor);
+        RemovePropW(hwnd, prop_wasmax);
         HeapFree(GetProcessHeap(), 0, RemovePropW(hwnd, prop_title));
         break;
     }
@@ -453,6 +600,7 @@ static void subclass_frame(HWND frame)
 {
     if (GetPropW(frame, prop_proc)) return;
     SetPropW(frame, prop_proc, (HANDLE)SetWindowLongPtrW(frame, GWLP_WNDPROC, (LONG_PTR)frame_proc));
+    SetPropW(frame, prop_monitor, MonitorFromWindow(frame, MONITOR_DEFAULTTONEAREST));
     reorder_title(frame);
 }
 
@@ -680,11 +828,26 @@ static BOOL recent_file(UINT n, WCHAR *path, DWORD size)
     return ok;
 }
 
+/* the program's main frame: top-level MFC window titled "... SOLIDWORKS ..." */
+static BOOL is_main_frame(HWND hwnd)
+{
+    WCHAR cls[8], title[256];
+    return hwnd && !GetParent(hwnd) && !GetWindow(hwnd, GW_OWNER) && GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) &&
+           !wcsncmp(cls, L"Afx:", 4) && InternalGetWindowText(hwnd, title, ARRAYSIZE(title)) && wcsstr(title, L"SOLIDWORKS");
+}
+
 static LRESULT CALLBACK mru_hook(int code, WPARAM removed, LPARAM lp)
 {
+    static HWND frame;
     MSG *msg = (MSG *)lp;
     WCHAR path[2 * MAX_PATH];
+    HWND root;
     UINT id;
+
+    /* the display fitting needs the frame subclassed before any document is open */
+    if (code == HC_ACTION && (!frame || !IsWindow(frame)) && msg->hwnd &&
+        is_main_frame(root = GetAncestor(msg->hwnd, GA_ROOT)))
+        subclass_frame(frame = root);
 
     if (code == HC_ACTION && removed == PM_REMOVE && msg->message == WM_COMMAND && !msg->lParam &&
         !HIWORD(msg->wParam) && (id = LOWORD(msg->wParam)) >= MRU_FIRST && id <= MRU_LAST &&
