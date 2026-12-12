@@ -162,7 +162,10 @@ patch_dll dwmapi.dll dwmapi_add --replace DwmExtendFrameIntoClientArea=DwmExtend
 # finds nothing is retried without those two wishes 
 # Also on NVIDIA, front-buffer drawing goes to the back buffer too, as Wine does on the integrated GPU:
 # SOLIDWORKS refreshes its hover highlight from the back buffer, which erased it (same file).
-patch_dll opengl32.dll opengl32_add --replace wglGetProcAddress=wglGetProcAddress_wrap --replace glDrawBuffer=glDrawBuffer_wrap
+# Its flushes keep those draw buffers and get one more present 50 ms later, because NVIDIA has no
+# GLX_OML_sync_control and Wine showed the image before (same file).
+patch_dll opengl32.dll opengl32_add --replace wglGetProcAddress=wglGetProcAddress_wrap --replace glDrawBuffer=glDrawBuffer_wrap \
+    --replace glFlush=glFlush_wrap --replace glFinish=glFinish_wrap
 
 # comctl32 v6: the header control crashes on HDM_LAYOUT with a NULL layout, which
 # a SOLIDWORKS task pane sends at startup, and themed toolbars left unpainted slots
