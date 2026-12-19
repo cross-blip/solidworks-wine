@@ -33,7 +33,7 @@ This is the result of working installs on one laptop, not a polished installer. 
 
 | | |
 |---|---|
-| Makers: works | Installing with Dassault's own installer; the real 3DEXPERIENCE sign-in page; licence accepted ("Professional for Makers 2026 SP4.0"); new part, sketch, extrude, fillet; PropertyManager buttons and number boxes; menus, right-click menus and toolbar flyouts; the right-drag gesture wheel; saving, Save As and STEP export; opening parts from File > Open, the Recent list and by double-clicking them in the file manager; KDE's own Open/Save dialogs; the Measure window; one taskbar entry per open document; plugging and unplugging displays |
+| Makers: works | R2027x HotFix 0.7 (SOLIDWORKS 2027) installed fresh on Wine 11.22 with `install/install-makers.sh`, signed in and started; earlier R2026x (2026 SP4) in daily use: installing with Dassault's own installer; the real 3DEXPERIENCE sign-in page; licence accepted ("Professional for Makers 2026 SP4.0"); new part, sketch, extrude, fillet; PropertyManager buttons and number boxes; menus, right-click menus and toolbar flyouts; the right-drag gesture wheel; saving, Save As and STEP export; opening parts from File > Open, the Recent list and by double-clicking them in the file manager; KDE's own Open/Save dialogs; the Measure window; one taskbar entry per open document; plugging and unplugging displays |
 | Serial number: works | SOLIDWORKS Design Standard 2026 SP5.2 with a standalone serial: the Installation Manager's pages, serial entry and server check, its prerequisites, the SOLIDWORKS MSI installed directly, activation over the Internet, a new part with sketch and extrude, the API; eDrawings and File Utilities |
 | NVIDIA GPU | `SW_GPU=nvidia` draws the 3D view on the NVIDIA GPU of a hybrid laptop (PRIME render offload). Tested on an RTX 3070 laptop GPU: parts, sketches, FeatureManager hover highlight, dimension and selection-box drags, extrudes, view changes, saving. It needs extra patches, all applied by the wrapper (see [FIXES.md](docs/FIXES.md)). The default is the integrated GPU |
 | Not tested | Assemblies and drawings beyond quick checks, Simulation, Visualize, CAM, PDM, network (SolidNetWork) licences; other distributions; a fresh install done only with these scripts (see below) |
@@ -259,7 +259,7 @@ Kept in place by `bin/sw-wine` on every start:
 | `HKCU\Software\Wine\AppDefaults\sldworks.exe\X11 Driver` | `EmulateModeset` removed (only a fallback if the fbsurface patch does not fit) | It froze stale display modes after unplugging a display |
 | File-dialog, folder and shell CLSIDs | point at `swfiledlg.dll` / `swopenfolder.exe` | KDE dialog, Dolphin for folders |
 
-`install/wpf-fixes.sh` (serial install) sets `HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1` so eDrawings' WPF window is not black.
+`install/wpf-fixes.sh` (run it for either edition; `install-makers.sh` does not) sets `HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1` so eDrawings' WPF window is not black.
 
 ### Graphics: OpenGL, DXVK and VKD3D
 
