@@ -92,7 +92,7 @@ def exec_cave(d):
         return None
     ph, _, off, va, fsz, _ = ex[0]
     limit = min([(off + fsz + 0xfff) & ~0xfff] + [l[2] for l in loads if l[2] > off])
-    return ph, off, (off + fsz + 15) & ~15, limit
+    return ph, off, off + fsz, limit   # stubs need no alignment; Wine 11.22 leaves only 112 bytes
 
 
 def sections(d):
@@ -120,15 +120,26 @@ def main(src, dst):
     # offsets equal addresses in the first (executable) LOAD segment of this build
     if plt[1] != plt[2] or text[1] != text[2]:
         return 'unexpected section layout'
-    cave = plt[1] + plt[3]
-    if text[1] - cave < 16 or any(b not in (0, 0xcc, 0x90) for b in d[cave:text[1]]):
-        return 'no padding after .plt'
-    cave = (cave + 3) & ~3
     target = site + 5 + struct.unpack_from('<i', d, site + 1)[0]   # send_message
-    stub = bytes.fromhex('4839cf' '7405') + b'\xe9' + struct.pack('<i', target - (cave + 10)) + b'\xc3'
-    if cave + len(stub) > text[1]:
-        return 'padding too small'
-    d[cave:cave + len(stub)] = stub
+    cave = plt[1] + plt[3]
+    if text[1] - cave >= 16 and all(b in (0, 0xcc, 0x90) for b in d[cave:text[1]]):
+        cave = (cave + 3) & ~3
+        stub = bytes.fromhex('4839cf' '7405') + b'\xe9' + struct.pack('<i', target - (cave + 10)) + b'\xc3'
+        if cave + len(stub) > text[1]:
+            return 'padding too small'
+        d[cave:cave + len(stub)] = stub
+    else:
+        # Wine 11.22+ has no padding after .plt: use the executable segment's tail, as 2 and 3 do
+        seg = exec_cave(d)
+        if not seg:
+            return 'no padding after .plt and no executable segment tail'
+        ph, off, cave, limit = seg
+        stub = bytes.fromhex('4839cf' '7405') + b'\xe9' + struct.pack('<i', target - (cave + 10)) + b'\xc3'
+        end = cave + len(stub)
+        if end > limit or any(d[off + struct.unpack_from('<Q', d, ph + 32)[0]:end]):
+            return 'no room for the WM_CAPTURECHANGED stub'
+        d[cave:end] = stub
+        struct.pack_into('<QQ', d, ph + 32, end - off, end - off)
     struct.pack_into('<i', d, site + 1, cave - (site + 5))
     msg = '%s: WM_CAPTURECHANGED same-window check added (site %#x, stub %#x)' % (dst, site, cave)
 

@@ -106,6 +106,10 @@ patch_dll() { # dll blob pe-inject-args...   (PATCH_POST=<tools script> IN OUT: 
         rm -f "$out.tmp"
     fi
     BINDS+=(--ro-bind "$out" "$sys")
+    # Wine maps the prefix's system32 copy when there is one; a copy made before the patch existed is the
+    # unpatched file, so cover it too
+    local pc="$WINEPREFIX/drive_c/windows/system32/$1"
+    [ -e "$pc" ] && cmp -s "$pc" "$sys" && BINDS+=(--ro-bind "$out" "$pc")
 }
 # Also: setjmp/longjmp work on a stack that is 8 bytes off, as the McMaster-Carr add-in's browser engine leaves
 # it; Wine's movdqa saves faulted and the browser's page processes crashed (tools/patch-ntdll-setjmp.py).
@@ -149,6 +153,19 @@ patch_dll kernelbase.dll kernelbase_add --replace OpenFileMappingW=OpenFileMappi
 # the 3DEXPERIENCE Launcher service could not uninstall/install a SOLIDWORKS for Makers update (tools/sechost_service.c).
 patch_dll sechost.dll sechost_add --replace StartServiceCtrlDispatcherW=StartServiceCtrlDispatcherW_wrap \
     --replace StartServiceCtrlDispatcherA=StartServiceCtrlDispatcherA_wrap
+# dwmapi: Wine reports desktop composition on but DwmExtendFrameIntoClientArea is a stub, so SOLIDWORKS'
+# right-drag mouse gesture wheel, drawn as a DWM "sheet of glass" popup, showed a black box where it should
+# be see-through. Such popups now get black as a colour key (tools/dwmapi_glass.c).
+patch_dll dwmapi.dll dwmapi_add --replace DwmExtendFrameIntoClientArea=DwmExtendFrameIntoClientArea_wrap
+# opengl32: on NVIDIA, SOLIDWORKS asks wglChoosePixelFormatARB for an accumulation buffer and copy swaps;
+# NVIDIA's GLX has no such window format, the call found none and the 3D view stayed black. A request that
+# finds nothing is retried without those two wishes 
+# Also on NVIDIA, front-buffer drawing goes to the back buffer too, as Wine does on the integrated GPU:
+# SOLIDWORKS refreshes its hover highlight from the back buffer, which erased it (same file).
+# Its flushes keep those draw buffers and get one more present 50 ms later, because NVIDIA has no
+# GLX_OML_sync_control and Wine showed the image before (same file).
+patch_dll opengl32.dll opengl32_add --replace wglGetProcAddress=wglGetProcAddress_wrap --replace glDrawBuffer=glDrawBuffer_wrap \
+    --replace glFlush=glFlush_wrap --replace glFinish=glFinish_wrap
 
 # comctl32 v6: the header control crashes on HDM_LAYOUT with a NULL layout, which
 # a SOLIDWORKS task pane sends at startup, and themed toolbars left unpainted slots
@@ -189,6 +206,11 @@ fi
 # SOLIDWORKS' NVIDIA-only GL_KTX_buffer_region save/restore misses the FBO and leaves trails
 # behind drag previews, so it is hidden from sldworks.exe; SOLIDWORKS then redraws instead,
 # as it does on Mesa. That setting stays in the prefix and changes nothing on other drivers.
+# Is EmulateModeset set for sldworks.exe itself? (another program's key must not count)
+sw_emulate_modeset() {
+    awk '/^\[Software\\\\Wine\\\\AppDefaults\\\\sldworks.exe\\\\X11 Driver\]/ { f = 1; next } /^\[/ { f = 0 }
+         f && /"EmulateModeset"="Y"/ { found = 1 } END { exit !found }' "$WINEPREFIX/user.reg" 2>/dev/null
+}
 if [ "$SW_GPU" = nvidia ]; then
     W32U_NV="$BUILD/win32u-nvidia-$(cat "$W32U" "$TOOLS/patch-win32u.py" "$TOOLS/patch-win32u-nvidia.py" "$TOOLS/patch-win32u-memdc.py" 2>/dev/null | sha256sum | cut -c1-16).so"
     if [ ! -e "$W32U_NV" ] && [ -n "$W32U_BIND" ]; then
@@ -196,23 +218,35 @@ if [ "$SW_GPU" = nvidia ]; then
             python3 -I "$TOOLS/patch-win32u-memdc.py" "$W32U_NV.fb" "$W32U_NV" >&2
         rm -f "$W32U_NV.fb"
     fi
+    # Wine 11.22 moved the code patch-win32u-nvidia.py changes, and no longer needs it: with
+    # GLX_EXT_no_config_context (NVIDIA has it) contexts carry no pixel format, so nothing hits
+    # BadMatch. What is still needed is Wine's framebuffer surfaces (separate front and back buffers):
+    # tools/patch-win32u-fbsurface.py turns them on by themselves. The EmulateModeset option would too,
+    # but it also fakes the display modes in SOLIDWORKS' process, which then kept writing the old mode
+    # back after a display was unplugged, and Wine hid the window. EmulateModeset is only the fallback.
     if [ -e "$W32U_NV" ]; then
         W32U_BIND="$W32U_NV"
-        if [ "${1:-}" = wine ] && [ -z "${SW_NV_REG:-}" ] && [ -e "$WINEPREFIX/user.reg" ] &&
-                ! grep -qF '"DisabledExtensions"="GL_KTX_buffer_region"' "$WINEPREFIX/user.reg"; then
+    elif [ -n "$W32U_BIND" ]; then
+        W32U_FB="$BUILD/win32u-fb-$(cat "$W32U" "$TOOLS/patch-win32u.py" "$TOOLS/patch-win32u-fbsurface.py" | sha256sum | cut -c1-16).so"
+        [ -e "$W32U_FB" ] || python3 -I "$TOOLS/patch-win32u-fbsurface.py" "$W32U_BIND" "$W32U_FB" >&2
+        [ -e "$W32U_FB" ] && W32U_BIND="$W32U_FB"
+    fi
+    if [ "${1:-}" = wine ] && [ -z "${SW_NV_REG:-}" ] && [ -e "$WINEPREFIX/user.reg" ]; then
+        grep -qF '"DisabledExtensions"="GL_KTX_buffer_region"' "$WINEPREFIX/user.reg" ||
             SW_FOLDER_SYNCING=1 SW_NV_REG=1 SW_PLACES_SYNCING=1 SW_FILEDLG_SYNCING=1 "$0" wine reg add \
                 'HKCU\Software\Wine\AppDefaults\sldworks.exe\OpenGL' /v DisabledExtensions /d GL_KTX_buffer_region /f >/dev/null
+        if [ -e "$W32U_NV" ] || [ -e "${W32U_FB:-}" ]; then
+            sw_emulate_modeset && SW_FOLDER_SYNCING=1 SW_NV_REG=1 SW_PLACES_SYNCING=1 SW_FILEDLG_SYNCING=1 "$0" wine reg delete \
+                'HKCU\Software\Wine\AppDefaults\sldworks.exe\X11 Driver' /v EmulateModeset /f >/dev/null 2>&1
+        elif ! sw_emulate_modeset; then
+            SW_FOLDER_SYNCING=1 SW_NV_REG=1 SW_PLACES_SYNCING=1 SW_FILEDLG_SYNCING=1 "$0" wine reg add \
+                'HKCU\Software\Wine\AppDefaults\sldworks.exe\X11 Driver' /v EmulateModeset /d Y /f >/dev/null
         fi
-    else
-        # Without the patches the 3D view never updates on NVIDIA (and a session like that
-        # wedged once). Fall back to the integrated GPU rather than start a broken session.
-        MSG="NVIDIA mode needs a patch that does not fit this Wine build; starting on the integrated GPU instead."
-        echo "sw-wine: $MSG" >&2
-        [ "${1:-}" = wine ] && command -v notify-send >/dev/null &&
-            notify-send -a SOLIDWORKS "SOLIDWORKS: NVIDIA mode unavailable" "$MSG" 2>/dev/null
-        unset __NV_PRIME_RENDER_OFFLOAD __GLX_VENDOR_LIBRARY_NAME DXVK_FILTER_DEVICE_NAME
-        SW_GPU=
     fi
+elif [ "${1:-}" = wine ] && [ -z "${SW_NV_REG:-}" ] && sw_emulate_modeset; then
+    # the integrated GPU needs no framebuffer surfaces: leave its rendering as it always was
+    SW_FOLDER_SYNCING=1 SW_NV_REG=1 SW_PLACES_SYNCING=1 SW_FILEDLG_SYNCING=1 "$0" wine reg delete \
+        'HKCU\Software\Wine\AppDefaults\sldworks.exe\X11 Driver' /v EmulateModeset /f >/dev/null 2>&1
 fi
 [ -n "$W32U_BIND" ] && BINDS+=(--ro-bind "$W32U_BIND" "$W32U")
 
@@ -366,10 +400,24 @@ find_server
 # SOLIDWORKS: windows half off screen, clicks landing elsewhere. When SOLIDWORKS is started and the screens
 # differ from the layout recorded at the server's start, restart the server first, unless something in
 # this prefix that must not be cut off (SOLIDWORKS itself, an installer or updater) is running.
+# The running server can also be wrong with the same layout as at its start: after a display was unplugged
+# and plugged in again while it ran, Wine kept the old screens (one 3440 x 1440 display), so compare what
+# Wine reports (tools/swmonitors.exe) with the X server too.
 LAYOUT=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3}' | sort | tr '\n' ' ')
-if [ -n "$SRV" ] && [ -n "$LAYOUT" ] && [ "${1:-}" = wine ] && [ -e "$WINEPREFIX/.sw-layout" ] &&
-        [ "$(cat "$WINEPREFIX/.sw-layout")" != "$LAYOUT" ] &&
+if [ -n "$SRV" ] && [ -n "$LAYOUT" ] && [ "${1:-}" = wine ] &&
         printf '%s ' "${@:2}" | grep -qiE 'sldworks|solidworks|\.sld(prt|asm|drw)|SldPart|SldAssem|SldDraw'; then
+    STALE=
+    [ -e "$WINEPREFIX/.sw-layout" ] && [ "$(cat "$WINEPREFIX/.sw-layout")" != "$LAYOUT" ] && STALE=1
+    if [ -z "$STALE" ] && [ -e "$BUILD/swmonitors.exe" ] && ! pgrep -u "$UID" -f '^[A-Za-z]:\\.*SLDWORKS\.exe' >/dev/null; then
+        # "3440/798x1440/334+1920+0" -> 3440x1440 at 1920,0, then relative to the primary ("+*" in field 2)
+        X_MONS=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 { split($3, a, "/"); split(a[2], b, "[x+]"); split($3, p, "+");
+            w[NR] = a[1]; h[NR] = b[2]; x[NR] = p[2]; y[NR] = p[3]; if ($2 ~ /\*/) { px = p[2]; py = p[3] } }
+            END { for (i in w) printf "%sx%s%+d%+d\n", w[i], h[i], x[i] - px, y[i] - py }' | sort | tr '\n' ' ')
+        W_MONS=$(SW_FOLDER_SYNCING=1 SW_PLACES_SYNCING=1 SW_FILEDLG_SYNCING=1 SW_NV_REG=1 "$0" wine "$BUILD/swmonitors.exe" 2>/dev/null | tr -d '\r' | sort | tr '\n' ' ')
+        [ -n "$W_MONS" ] && [ "$W_MONS" != "$X_MONS" ] && STALE=1
+    fi
+fi
+if [ -n "${STALE:-}" ]; then
     BUSY=
     for p in $(pgrep -u "$UID" -f '^[A-Za-z]:\\'); do
         tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" || continue
@@ -377,7 +425,7 @@ if [ -n "$SRV" ] && [ -n "$LAYOUT" ] && [ "${1:-}" = wine ] && [ -e "$WINEPREFIX
             { BUSY=1; break; }
     done
     if [ -z "$BUSY" ]; then
-        echo "sw-wine: the screens changed since this prefix's Wine started; restarting it" >&2
+        echo "sw-wine: Wine's screens do not match the displays (one was plugged in or unplugged); restarting it" >&2
         "$0" wineserver -k
         for _ in $(seq 50); do kill -0 "$SRV" 2>/dev/null || break; sleep 0.2; done
         SRV=
@@ -387,4 +435,26 @@ fi
 [ -z "$SRV" ] && [ -n "$LAYOUT" ] && [ "${1:-}" = wine ] && [ -d "$WINEPREFIX" ] && echo "$LAYOUT" > "$WINEPREFIX/.sw-layout"
 [ -n "$SRV" ] && [ "$(readlink "/proc/$SRV/ns/user")" != "$(readlink /proc/self/ns/user)" ] &&
     { exec 9<"/proc/$SRV/ns/user" && USERNS=(--userns 9); } 2>/dev/null
+# KWin: re-place SOLIDWORKS windows when a display is plugged in or unplugged (tools/sw-displays.js); loaded
+# once per desktop session, when SOLIDWORKS starts.
+if [ "${1:-}" = wine ] && printf '%s ' "${@:2}" | grep -qi 'sldworks' && [ -e "$TOOLS/sw-displays.js" ] && command -v dbus-send >/dev/null &&
+        ! dbus-send --session --print-reply --dest=org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded string:sw-displays 2>/dev/null | grep -q 'boolean true'; then
+    KW_ID=$(dbus-send --session --print-reply --dest=org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript \
+        string:"$TOOLS/sw-displays.js" string:sw-displays 2>/dev/null | awk '/int32/ { print $2 }')
+    [ -n "$KW_ID" ] && dbus-send --session --print-reply --dest=org.kde.KWin "/Scripting/Script$KW_ID" org.kde.kwin.Script.run >/dev/null 2>&1
+fi
+# Linux file associations for SOLIDWORKS documents (double-click in the file manager, its "Show in
+# Folder"). Wine's menu builder made them once, but they were gone after a later prefix update, and
+# then the file manager asked which program to use. Re-create any that are missing, through this
+# wrapper, opening in the running SOLIDWORKS via its own file association (as Explorer would).
+if [ "${1:-}" = wine ] && [ -d "$HOME/.local/share/applications" ] && [ -e "$WINEPREFIX/system.reg" ]; then
+    ASSOC_NEW=
+    for t in sldprt:SldPart.Document sldasm:SldAssem.Document slddrw:SldDraw.Document; do
+        f="$HOME/.local/share/applications/wine-extension-${t%%:*}.desktop"
+        [ -e "$f" ] && continue
+        printf '[Desktop Entry]\nType=Application\nName=SOLIDWORKS\nMimeType=application/x-wine-extension-%s;\nExec=env "WINEPREFIX=%s" %s wine start /ProgIDOpen "%s" %%f\nNoDisplay=true\nStartupNotify=true\n' \
+            "${t%%:*}" "$WINEPREFIX" "$(readlink -f "$0")" "${t#*:}" > "$f" && ASSOC_NEW=1
+    done
+    [ -n "$ASSOC_NEW" ] && command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
+fi
 exec bwrap "${USERNS[@]}" --dev-bind / / "${BINDS[@]}" -- "$@"

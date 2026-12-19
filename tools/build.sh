@@ -11,7 +11,7 @@ CFLAGS="-Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-
         -fno-asynchronous-unwind-tables -fno-unwind-tables -fcf-protection=none -fno-jump-tables
         -mgeneral-regs-only -mno-red-zone -fPIE -fvisibility=hidden -Wall -Wno-array-bounds"
 # blob: sources
-for spec in "ntdll_add: ntdll_add" "wininet_add: wininet_setcookieex2 wininet_errordlg" "shell32_add: shell32_openfolder shell32_browse" "uxtheme_add: uxtheme_parentbg" "user32_add: user32_openclipboard user32_pointerdevice" "kernelbase_add: kernelbase_mapping" "sechost_add: sechost_service"; do
+for spec in "ntdll_add: ntdll_add" "wininet_add: wininet_setcookieex2 wininet_errordlg" "shell32_add: shell32_openfolder shell32_browse" "uxtheme_add: uxtheme_parentbg" "user32_add: user32_openclipboard user32_pointerdevice" "kernelbase_add: kernelbase_mapping" "sechost_add: sechost_service" "dwmapi_add: dwmapi_glass" "opengl32_add: opengl32_choosepf"; do
     blob=${spec%%:*} objs=()
     for src in ${spec#*:}; do
         gcc $CFLAGS -c -o build/$src.o $src.c
