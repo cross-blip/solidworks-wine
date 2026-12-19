@@ -18,7 +18,8 @@
 # Environment:
 #   WINEPREFIX   prefix to use (default: <repo>/prefix)
 #   SW_GPU       nvidia = 3D view on an NVIDIA GPU via PRIME render offload (hybrid laptops);
-#                default: the system's default (integrated) GPU
+#                software = Mesa llvmpipe (a desktop whose only GPU is NVIDIA: see below);
+#                default: ~/.config/sw-wine/gpu if it exists, else the system's default (integrated) GPU
 #   SW_FILEDLG   wine = Wine's own Open/Save dialogs instead of KDE's (kdialog)
 #   SW_TASKBAR   wine = no per-document taskbar entries (Wine's own TaskbarList)
 #   SW_WINE_PE   Wine's x86_64-windows directory, if it is not found automatically
@@ -39,8 +40,15 @@ export WINEDEBUG="${WINEDEBUG:--all}"
 # also needs the win32u changes further down.
 # Direct3D (DXVK, used by the embedded web panels) stays on the integrated GPU: with it on
 # NVIDIA too, opening a part hung.
-SW_GPU="${SW_GPU:-}"
-if [ "$SW_GPU" = nvidia ]; then
+# A per-machine default (e.g. "software") can live in ~/.config/sw-wine/gpu; SW_GPU= still wins.
+SW_GPU="${SW_GPU:-$(cat "$HOME/.config/sw-wine/gpu" 2>/dev/null)}"
+if [ "$SW_GPU" = software ]; then
+    # SW_GPU=software: Mesa llvmpipe for OpenGL. For a desktop whose only GPU is NVIDIA: there NVIDIA's
+    # GLX takes the default mode too and rejects Wine's memory-DC pbuffer pairing (FIXES.md, "disappears
+    # in the middle of saving"), so with Enhanced graphics off every image render/save crashed (2026-12-10,
+    # Wine 11.20, RTX 3070; NVIDIA mode's patch doesn't fit 11.20). Slower view, but it draws and saves.
+    export __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1
+elif [ "$SW_GPU" = nvidia ]; then
     export __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia
     if [ -z "${DXVK_FILTER_DEVICE_NAME:-}" ]; then
         for v in /sys/class/drm/card*/device/vendor; do

@@ -16,5 +16,5 @@ cd "$V1"
 WINEDEBUG=fixme-all "$SW_ROOT/bin/sw-wine" wine setup.exe --multi 'C:\DSInstall\sw-install.json' \
     --xmlreport 'C:\DSInstall\report.xml' -wait > "$LOG" 2>&1 || true
 echo "installer exited; Wine log: $LOG"
-L=$(ls -dt "$WINEPREFIX/drive_c/Program Files/Dassault Systemes/SOLIDWORKS 3DEXPERIENCE R2026x/InstallData/log/"*/ 2>/dev/null | head -1)
+L=$(ls -dt "$WINEPREFIX/drive_c/Program Files/Dassault Systemes/SOLIDWORKS 3DEXPERIENCE ${SW_REL:-R2026x}/InstallData/log/"*/ 2>/dev/null | head -1)
 [ -n "$L" ] && { echo "installer log: $L/Everything.log"; grep -nE 'failed|Error' "$L/Everything.log" | tail -5 || true; }

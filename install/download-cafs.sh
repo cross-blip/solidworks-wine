@@ -10,7 +10,7 @@ set -euo pipefail
 SW_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 export WINEPREFIX="${WINEPREFIX:-$SW_ROOT/prefix}"
 TSV="${1:-$SW_ROOT/install/cafs-R2026x-HF5.9.tsv}"
-DEST="$WINEPREFIX/drive_c/ProgramData/DassaultSystemes/3DEXPERIENCELauncher/defaultDataStore/Cafs/R428/428.6.9/FULL/CODE/win_b64"
+DEST="${CAFS_DEST:-$WINEPREFIX/drive_c/ProgramData/DassaultSystemes/3DEXPERIENCELauncher/defaultDataStore/Cafs/R428/428.6.9/FULL/CODE/win_b64}"
 mkdir -p "$DEST"
 export DEST
 dl() {

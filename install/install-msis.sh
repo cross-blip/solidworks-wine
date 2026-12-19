@@ -13,7 +13,8 @@ export WINEPREFIX="${WINEPREFIX:-$SW_ROOT/prefix}"
 SW="$SW_ROOT/bin/sw-wine"
 D="$WINEPREFIX/drive_c/swtools"
 mkdir -p "$D"
-R='C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x'
+# SW_REL: the release folder name (R2027x for the 2026-12 mandatory Makers update; default R2026x)
+R="C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE ${SW_REL:-R2026x}"
 M="$R\\win_b64\\resources\\MSI"
 COMMON='SWXIM=1 SLDIM=1 ARPSYSTEMCOMPONENT=1 REBOOT=ReallySuppress MSIRESTARTMANAGERCONTROL=Disable'
 ADDLOCAL=$(grep -v '^\s*$' "$SW_ROOT/install/solidworks-addlocal.txt" | paste -sd,)
@@ -26,7 +27,7 @@ bat() { # name command...
 echo "installing SOLIDWORKS (several minutes)..."
 bat solidworks-msi "msiexec.exe /i \"$M\\SolidWorks\\solidworks.msi\" TRANSFORMS=\"$M\\SolidWorks\\1033.mst\" INSTALLDIR=\"$R\\SOLIDWORKS\" $COMMON TOOLBOXFOLDER=\"C:\\users\\Public\\Documents\\SOLIDWORKS\\SOLIDWORKS Data\" ADDLOCAL=$ADDLOCAL OFFICEOPTION=3 /q /norestart /l*v \"C:\\swtools\\solidworks-msi.log\""
 
-if [ -e "$WINEPREFIX/drive_c/Program Files/Dassault Systemes/SOLIDWORKS 3DEXPERIENCE R2026x/win_b64/resources/MSI/Visualize/SOLIDWORKS Visualize.msi" ]; then
+if [ -e "$WINEPREFIX/drive_c/Program Files/Dassault Systemes/SOLIDWORKS 3DEXPERIENCE ${SW_REL:-R2026x}/win_b64/resources/MSI/Visualize/SOLIDWORKS Visualize.msi" ]; then
     echo "installing SOLIDWORKS Visualize..."
     bat visualize-msi "msiexec.exe /i \"$M\\Visualize\\SOLIDWORKS Visualize.msi\" TRANSFORMS=\"$M\\Visualize\\1033.mst\" INSTALLDIR=\"$R\\Visualize\" $COMMON /q /norestart /l*v \"C:\\swtools\\visualize-msi.log\""
 fi

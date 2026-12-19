@@ -10,8 +10,9 @@ set -euo pipefail
 SW_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 export WINEPREFIX="${WINEPREFIX:-$SW_ROOT/prefix}"
 SW="$SW_ROOT/bin/sw-wine"
-T="$WINEPREFIX/drive_c/Program Files/Dassault Systemes/SOLIDWORKS 3DEXPERIENCE R2026x"
-WT='C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE R2026x'
+# SW_REL: the release folder name (R2027x for the 2026-12 mandatory Makers update; default R2026x)
+T="$WINEPREFIX/drive_c/Program Files/Dassault Systemes/SOLIDWORKS 3DEXPERIENCE ${SW_REL:-R2026x}"
+WT="C:\Program Files\Dassault Systemes\SOLIDWORKS 3DEXPERIENCE ${SW_REL:-R2026x}"
 [ -e "$WINEPREFIX/drive_c/swtools/msisql.exe" ] || "$SW_ROOT/install/build-msi-tools.sh"
 sql() { "$SW" wine 'C:\swtools\msisql.exe' "$@" | tr -d '\r'; }
 unpack() { # zip dir
@@ -20,8 +21,9 @@ unpack() { # zip dir
 }
 q() { printf '`%s`' "$1"; }   # MSI SQL quotes identifiers with backticks
 
-SWMSI="$T/win_b64/resources/MSI/SolidWorks/solidworks.msi"
-if [ -e "$SWMSI" ]; then
+# SOLIDWORKS 2027 ships it as SOLIDWORKS.msi (2026: solidworks.msi); Linux paths are case-sensitive
+SWMSI=$(find "$T/win_b64/resources/MSI/SolidWorks" -maxdepth 1 -iname solidworks.msi 2>/dev/null | head -1)
+if [ -n "$SWMSI" ]; then   # found in either letter case
     M="$WT\\win_b64\\resources\\MSI\\SolidWorks\\solidworks.msi"
     # 1. InstallSpatialIOP unzips through the shell's zip folder API, which Wine lacks.
     sql "$M" rw "UPDATE $(q InstallExecuteSequence) SET $(q Condition)='0' WHERE $(q Action)='InstallSpatialIOP'"

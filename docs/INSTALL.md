@@ -174,6 +174,31 @@ Wine's dialog remains the fallback. Its left pane normally lists Wine's own item
 
 To add more folders, put lines such as `CAD=~/Documents/CAD` in `~/.config/sw-wine/places`. The wrapper re-registers the list whenever it changes.
 
+## R2027x: the December 2026 mandatory update
+
+In December 2026 the Makers platform started to refuse R2026x ("An update is required ... Required version
+3DEXPERIENCE R2027x HotFix 0.6"). Under Wine the Launcher's update uninstalls R2026x, downloads the new
+bootstrap zip and then fails to unpack it ("Failed to unzip the media's archive" in its log), so install
+R2027x fresh with the scripts above. The zip it downloaded is in the prefix's
+`defaultDataStore\Media\<date>\win_b64\CODE\`; copy it out first. Tested once, on Wine 11.20.
+
+```bash
+install/stage-media.sh SOLIDWORKS_3DEXP_Desktop.Full-CP0490V6R2027x.HF0.6.Windows64.zip   # move the old C:\DSInstall aside first
+CAFS_DEST="$PWD/prefix/drive_c/ProgramData/DassaultSystemes/3DEXPERIENCELauncher/defaultDataStore/Cafs/R429/429.0.6/FULL/CODE/win_b64" \
+    install/download-cafs.sh install/cafs-R2027x-HF0.6.tsv                               # 195 archives, 7.6 GB
+install/make-install-json.py --tenant OI000123456 --release R2027x --line R429 \
+    --download https://3ds-software-us-east-1.s3-external-1.amazonaws.com/V6/R429/PINPOINT/T0PP6/SOLIDWORKS_3DEXP_Desktop.Full.Windows64_package/OIF/CAFS/
+export SW_REL=R2027x      # the install folder name for the scripts below (default R2026x)
+install/run-installer.sh  # fails on the SOLIDWORKS MSI (1603), as in step 5
+install/patch-msis.sh && install/install-msis.sh
+install/run-installer.sh  # "An incomplete installation has been found": Restart installation
+install/fix-desktop-entries.sh
+```
+
+The archive list is the R2026x one (180 of its 181 names are still in R2027x) plus the 15 archives that
+are new in R2027x. The installer's Qt pages ignore input sent with `SendInput`, but take posted mouse
+messages. Turn Enhanced graphics performance off again after the first start.
+
 ## Uninstall
 
 ```bash
