@@ -180,7 +180,12 @@ In December 2026 the Makers platform started to refuse R2026x ("An update is req
 3DEXPERIENCE R2027x HotFix 0.6"). Under Wine the Launcher's update uninstalls R2026x, downloads the new
 bootstrap zip and then fails to unpack it ("Failed to unzip the media's archive" in its log), so install
 R2027x fresh with the scripts above. The zip it downloaded is in the prefix's
-`defaultDataStore\Media\<date>\win_b64\CODE\`; copy it out first. Tested once, on Wine 11.20.
+`defaultDataStore\Media\<date>\win_b64\CODE\`; copy it out first. Without a working R2026x, get the zip
+through the Launcher from a Linux browser: README, Part A, step A1 (Firefox needs two `about:config`
+settings so the platform shows **Install**). Then `install/install-makers.sh <zip> <platform ID>` runs all of
+the steps below. Tested on Wine 11.20 (HF0.6) and Wine 11.22 (HF0.7).
+
+The steps by hand, for HF0.6 (for HF0.7: `cafs-R2027x-HF0.7.tsv`, folder `429.0.7`, package `T0PP7`):
 
 ```bash
 install/stage-media.sh SOLIDWORKS_3DEXP_Desktop.Full-CP0490V6R2027x.HF0.6.Windows64.zip   # move the old C:\DSInstall aside first

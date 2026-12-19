@@ -4,7 +4,7 @@ How to install and run SOLIDWORKS natively on Linux under Wine, without a virtua
 
 | Edition | Licence | Installer | Guide |
 |---|---|---|---|
-| **3DEXPERIENCE SOLIDWORKS for Makers** (R2026x, SOLIDWORKS 2026 SP4) | 3DEXPERIENCE subscription, you sign in | Dassault's 3DEXPERIENCE installer | [Part A](#part-a-solidworks-for-makers) below, details in [docs/INSTALL.md](docs/INSTALL.md) |
+| **3DEXPERIENCE SOLIDWORKS for Makers** (R2027x HF0.7, SOLIDWORKS 2027; earlier R2026x) | 3DEXPERIENCE subscription, you sign in | Dassault's 3DEXPERIENCE installer | [Part A](#part-a-solidworks-for-makers) below, details in [docs/INSTALL.md](docs/INSTALL.md) |
 | **Desktop SOLIDWORKS** (commercial, tested with Design Standard 2026 SP5.2) | Serial number, activated online | SOLIDWORKS Installation Manager | [Part B](#part-b-desktop-solidworks-with-a-serial-number) below, details in [docs/INSTALL-STANDALONE.md](docs/INSTALL-STANDALONE.md) |
 
 It covers the tools, scripts and every fix that the working installs needed.
@@ -33,7 +33,7 @@ This is the result of working installs on one laptop, not a polished installer. 
 
 | | |
 |---|---|
-| Makers: works | Installing with Dassault's own installer; the real 3DEXPERIENCE sign-in page; licence accepted ("Professional for Makers 2026 SP4.0"); new part, sketch, extrude, fillet; PropertyManager buttons and number boxes; menus, right-click menus and toolbar flyouts; the right-drag gesture wheel; saving, Save As and STEP export; opening parts from File > Open, the Recent list and by double-clicking them in the file manager; KDE's own Open/Save dialogs; the Measure window; one taskbar entry per open document; plugging and unplugging displays |
+| Makers: works | R2027x HotFix 0.7 (SOLIDWORKS 2027) installed fresh on Wine 11.22 with `install/install-makers.sh`, signed in and started; earlier R2026x (2026 SP4) in daily use: installing with Dassault's own installer; the real 3DEXPERIENCE sign-in page; licence accepted ("Professional for Makers 2026 SP4.0"); new part, sketch, extrude, fillet; PropertyManager buttons and number boxes; menus, right-click menus and toolbar flyouts; the right-drag gesture wheel; saving, Save As and STEP export; opening parts from File > Open, the Recent list and by double-clicking them in the file manager; KDE's own Open/Save dialogs; the Measure window; one taskbar entry per open document; plugging and unplugging displays |
 | Serial number: works | SOLIDWORKS Design Standard 2026 SP5.2 with a standalone serial: the Installation Manager's pages, serial entry and server check, its prerequisites, the SOLIDWORKS MSI installed directly, activation over the Internet, a new part with sketch and extrude, the API; eDrawings and File Utilities |
 | NVIDIA GPU | `SW_GPU=nvidia` draws the 3D view on the NVIDIA GPU of a hybrid laptop (PRIME render offload). Tested on an RTX 3070 laptop GPU: parts, sketches, FeatureManager hover highlight, dimension and selection-box drags, extrudes, view changes, saving. It needs extra patches, all applied by the wrapper (see [FIXES.md](docs/FIXES.md)). The default is the integrated GPU |
 | Not tested | Assemblies and drawings beyond quick checks, Simulation, Visualize, CAM, PDM, network (SolidNetWork) licences; other distributions; a fresh install done only with these scripts (see below) |
@@ -113,59 +113,62 @@ Then follow Part A or Part B.
 
 ## Part A: SOLIDWORKS for Makers
 
-> **The Makers platform now requires R2027x.** Since December 2026 the platform refuses R2026x ("An update is required … Required version 3DEXPERIENCE R2027x HotFix 0.6"), and the Launcher's in-place update fails under Wine after it has already uninstalled R2026x. The steps below install R2026x. To install R2027x fresh, use the scripts and archive list from the draft [pull request #1](https://github.com/ezeren76neptune/solidworks-wine/pull/1) (`SW_REL`, `make-install-json.py --release/--line`, `install/cafs-R2027x-HF0.6.tsv`) until it is merged. If you already have R2026x, copy the prefix before letting it update (see [Updating SOLIDWORKS for Makers](docs/TROUBLESHOOTING.md#updating-solidworks-for-makers)).
+Since December 2026 the Makers platform only accepts **R2027x** ("An update is required … 3DEXPERIENCE R2027x HotFix 0.6"). The Launcher's own update fails under Wine after it has already uninstalled R2026x, so install R2027x fresh as below. If you still have a working R2026x, copy the prefix before letting it update (`cp -a --reflink=always prefix prefix-backup`).
 
-You need: a 3DEXPERIENCE SOLIDWORKS for Makers subscription, your platform ID, and the SOLIDWORKS "bootstrap" media zip (about 26 MB, e.g. `SOLIDWORKS_3DEXP_Desktop.Full-CP0490V6R2026x.HF5.9.Windows64.zip`). The tested way to get the zip is to install once on Windows and copy it from `C:\ProgramData\DassaultSystemes\3DEXPERIENCELauncher\defaultDataStore\Media\<date>\win_b64\CODE\`. [INSTALL.md step 2](docs/INSTALL.md#2-get-the-installer-media-and-webview2) has an untested Linux-only way.
+You need: a 3DEXPERIENCE SOLIDWORKS for Makers subscription, your platform ID (the first part of your platform's web address: `https://oi000123456-us1-makers-space…` gives `OI000123456`), and the SOLIDWORKS "bootstrap" media zip (about 27 MB, e.g. `SOLIDWORKS_3DEXP_Desktop.Full-CP0490V6R2027x.HF0.7.Windows64.zip`).
 
-**A1. Stage the media and download the installer archives** (about 7 GB from Dassault's public bucket; resumable):
+**A1. Get the media zip from the 3DEXPERIENCE Launcher, on Linux.** Only the Launcher can download it, after you sign in on the platform. The Launcher is installed by the media itself, or from `3DEXPERIENCELauncher.msi`; once it is in the prefix it runs as a Windows service and listens on `127.0.0.1:20250`.
 
-```bash
-install/stage-media.sh SOLIDWORKS_3DEXP_Desktop.Full-CP0490V6R2026x.HF5.9.Windows64.zip
-install/download-cafs.sh
-```
+1. Start the prefix so the Launcher service runs, and keep it running while you do the next steps:
 
-`stage-media.sh` unpacks to `C:\DSInstall` and patches out an "Internet Explorer 10" check in the installer stubs.
+   ```bash
+   bin/sw-wine wine net start 3DEXPERIENCELauncher
+   bin/sw-wine wine cmd /c "ping -n 3600 127.0.0.1 >nul" &    # keeps the prefix up for an hour
+   ```
 
-**A2. Write the installer's answer file.** The tenant is the first part of your platform's web address (`https://oi000123456-us1-makers-space…` gives `OI000123456`):
+2. The platform hides **Install** on Linux ("MS Windows required"). In Firefox, open `about:config` and add two **String** settings so the site sees Windows:
 
-```bash
-install/make-install-json.py --tenant <your platform ID>    # add --region / --registry-region if not us1 / eu1
-```
+   | Setting | Value |
+   |---|---|
+   | `general.useragent.override` | `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0` |
+   | `general.platform.override` | `Win32` |
 
-**A3. Run Dassault's installer (first pass).** Click through its panels. It installs the platform part and prerequisites, then fails on the SOLIDWORKS MSI, which is expected:
+   The user agent alone is not enough: the site also checks the browser's platform.
+3. Open your platform in a new tab (Ctrl+Shift+R), sign in, open the compass, click **SOLIDWORKS Design** and press **Install**. The Launcher downloads the zip, then fails to unpack it ("Failed to unzip the media's archive" in its log); that is expected under Wine.
+4. Copy the zip out of the prefix, then delete the two Firefox settings again:
 
-```bash
-install/run-installer.sh
-```
+   ```bash
+   cp prefix/drive_c/ProgramData/DassaultSystemes/3DEXPERIENCELauncher/defaultDataStore/Media/*/win_b64/CODE/*.zip ~/
+   ```
 
-**A4. Fix and install the SOLIDWORKS and Visualize MSIs:**
+The platform may hand out a newer HotFix than the one it asks for (it gave HF0.7 when asking for HF0.6). The install needs an archive list for that exact HotFix: `install/cafs-R2027x-HF0.6.tsv` and `install/cafs-R2027x-HF0.7.tsv` are included. For another one, make the list from the zip's `inst/cafs.data` (it has every archive's name, size and BLAKE3 hash; keep the names in the HF0.7 list) and the package path `V6/<line>/PINPOINT/T<a>PP<b>/` from its `1.txt` (`REL_DELIVERY_PRODUCTLINE`, `REL_DELIVERY_INDEX`, `REL_SUBDELIVERY_INDEX`).
 
-```bash
-install/build-msi-tools.sh   # msisql/msifeat, built with the prefix's C# compiler
-install/patch-msis.sh        # InstallSpatialIOP off (7z instead), SWRegistration continues on error, feature fixes
-install/install-msis.sh      # msiexec with the full feature list; msiexec-exit=0 means success
-```
-
-**A5. Run the installer again.** It finds SOLIDWORKS installed and finishes (hotfixes, connectors, dictionary compile), usually with no clicks:
+**A2. Install it, in one command:**
 
 ```bash
-install/run-installer.sh
+install/install-makers.sh ~/SOLIDWORKS_3DEXP_Desktop.Full-CP0490V6R2027x.HF0.7.Windows64.zip <your platform ID>
 ```
 
-**A6. Make the icons and file associations use the wrapper:**
+It reads the release from the zip and runs every step of [INSTALL.md](docs/INSTALL.md) 3 to 8 in order:
 
-```bash
-install/fix-desktop-entries.sh
-```
+1. stages the media in `C:\DSInstall` and patches out an "Internet Explorer 10" check in the installer stubs;
+2. downloads the installer archives (about 7.6 GB, resumable) from Dassault's public bucket;
+3. writes the installer's answer file (pass `--region eu1` etc. after the platform ID if your address is not `us1`);
+4. runs Dassault's installer once. Its window opens: click through it. **It is expected to stop with "SOLIDWORKS Install failed code:1603"**: Wine's MSI can't install the SOLIDWORKS MSI unmodified, and the MSI only exists once this pass has unpacked it from Dassault's checksummed archives, so it can't be patched beforehand;
+5. patches the SOLIDWORKS and Visualize MSIs (InstallSpatialIOP off, unzipped with 7z instead; SWRegistration continues on error; feature fixes) and installs them with msiexec. No window, several minutes;
+6. runs the installer again. If it says "An incomplete installation has been found", choose **Restart installation**. It finishes with "The installation program has finished installing 3DEXPERIENCE R2027x HotFix 0.7";
+7. points the desktop icons, menu entries and `.sldprt`/`.sldasm`/`.slddrw` associations at `bin/sw-wine`.
 
-**A7. First start:**
+Each step is also its own script in `install/`; the detailed walkthrough is [docs/INSTALL.md](docs/INSTALL.md).
+
+**A3. First start:**
 
 ```bash
 bin/sw-wine wine 'C:\users\Public\Desktop\SOLIDWORKS Design.lnk'
 ```
 
 1. Sign in on the 3DEXPERIENCE page (a WebView2 window). If a grey Wine "username/password" box appears instead, close it **without typing your password** and redo common step 5.
-2. In **Tools > Options > System Options > Performance**, turn **off** "Enhanced graphics performance" (otherwise the 3D view stays black, or on NVIDIA sketches don't show). Leave with **File > Exit** so it is saved, and start again.
+2. Make sure **Tools > Options > System Options > Performance > Enhanced graphics performance** is **off** (otherwise the 3D view stays black, or on NVIDIA sketches don't show). Before the first start you can set it with `bin/sw-wine wine reg add 'HKCU\Software\SolidWorks\SOLIDWORKS 2027\Performance' /v 'Use Performance Pipeline 2020' /t REG_DWORD /d 0 /f`.
 
 ## Part B: desktop SOLIDWORKS with a serial number
 
@@ -245,7 +248,7 @@ Set by hand in SOLIDWORKS (or the registry):
 
 | Key | Value | Why |
 |---|---|---|
-| `HKCU\Software\SolidWorks\SOLIDWORKS 2026\Performance` | `Use Performance Pipeline 2020=0` ("Enhanced graphics performance" off) | Black view on Intel; no sketches on NVIDIA |
+| `HKCU\Software\SolidWorks\SOLIDWORKS <year>\Performance` (2026, 2027) | `Use Performance Pipeline 2020=0` ("Enhanced graphics performance" off) | Black view on Intel; no sketches on NVIDIA |
 
 Kept in place by `bin/sw-wine` on every start:
 
@@ -256,7 +259,7 @@ Kept in place by `bin/sw-wine` on every start:
 | `HKCU\Software\Wine\AppDefaults\sldworks.exe\X11 Driver` | `EmulateModeset` removed (only a fallback if the fbsurface patch does not fit) | It froze stale display modes after unplugging a display |
 | File-dialog, folder and shell CLSIDs | point at `swfiledlg.dll` / `swopenfolder.exe` | KDE dialog, Dolphin for folders |
 
-`install/wpf-fixes.sh` (serial install) sets `HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1` so eDrawings' WPF window is not black.
+`install/wpf-fixes.sh` (run it for either edition; `install-makers.sh` does not) sets `HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1` so eDrawings' WPF window is not black.
 
 ### Graphics: OpenGL, DXVK and VKD3D
 
@@ -276,7 +279,7 @@ Example: the Wine 11.21 → 11.22 update moved code in `win32u.so`; `patch-win32
 
 ## Known issues
 
-- **Makers R2027x:** the forced update fails under Wine (see the note in Part A).
+- **Makers updates:** the Launcher's in-place update fails under Wine (it can't unpack the media); install the new release fresh (Part A).
 - **Enhanced graphics performance** must stay off.
 - **Proton** 11.0 crashes the Makers launcher at start.
 - The full install chain has not been re-run from a blank prefix with only these scripts.
