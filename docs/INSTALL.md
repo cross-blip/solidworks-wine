@@ -14,7 +14,7 @@ On Fedora:
 sudo dnf install wine winetricks bubblewrap gcc binutils python3 curl unzip p7zip-plugins cabextract
 ```
 
-Other distributions need the same set. Wine must be 11.x. The tested build was Wine 11.20 Staging.
+Other distributions need the same set. Wine must be 11.x. Tested with Fedora's Wine 11.20, 11.21 and 11.22 Staging (see "After a Wine update" in the README).
 
 Then compile the Wine additions:
 
