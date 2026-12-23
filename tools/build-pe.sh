@@ -60,6 +60,6 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w 
         -lole32 -loleaut32 -luuid -lgdi32 -luser32 -ladvapi32 -lopengl32 &&
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/syncstress.exe perf/syncstress.c &&
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/treetest.exe tests/treetest.c -luser32 &&
-    x86_64-w64-mingw32-gcc -O2 -Wall -Wno-misleading-indentation -s -static-libgcc -Wl,--no-insert-timestamp -o build/wictest.exe tests/wictest.c swregcache.c \
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wno-misleading-indentation -s -static -Wl,--no-insert-timestamp -o build/wictest.exe tests/wictest.c swregcache.c \
         -lole32 -loleaut32 -lwindowscodecs -luuid -lgdiplus -lshlwapi'
 ls -l build/swperf.exe build/syncstress.exe build/treetest.exe build/wictest.exe
