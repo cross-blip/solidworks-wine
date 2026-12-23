@@ -4,6 +4,8 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
+rm -f build/*.nofit      # patchers sw-wine stopped trying because they don't fit this Wine: try them again
+find build -name 'requests-*' -empty -delete
 cat > build/flat.ld <<'EOF'
 SECTIONS { . = 0; .text : { *(.text*) *(.rodata*) } /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) } }
 EOF

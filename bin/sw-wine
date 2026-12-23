@@ -101,7 +101,43 @@ HOSTS="$BUILD/.hosts"
 { cat /etc/hosts; echo "127.0.0.1 $(hostname -s | cut -c1-15)"; } > "$HOSTS.$$" && mv "$HOSTS.$$" "$HOSTS"
 BINDS+=(--ro-bind "$HOSTS" /etc/hosts)
 
-hash16() { cat "$@" | sha256sum | cut -c1-16; }
+# The patched copies below are named after a hash of what they were made from. Hashing all of it took a third of
+# the start time, so the hashes are remembered (.known) under each file's inode, size and times: a changed or
+# replaced file is hashed again. tools/tests/test_launcher_cache.sh.
+KNOWN_FILE="$BUILD/.known"
+declare -A SIG KNOWN
+[ -e "$KNOWN_FILE" ] && [ "$(wc -l < "$KNOWN_FILE")" -gt 500 ] && rm -f "$KNOWN_FILE"
+[ -e "$KNOWN_FILE" ] && while IFS=$'\t' read -r a b; do [ -n "$a" ] && KNOWN[$a]=$b; done < "$KNOWN_FILE"
+know() { KNOWN[$1]=$2; printf '%s\t%s\n' "$1" "$2" >> "$KNOWN_FILE"; }
+sigs() { local s f; while read -r s f; do SIG[$f]=$s; done < <(stat -L -c '%d:%i:%s:%.Y:%.Z %n' -- "$@" 2>/dev/null); }
+key_of() { # files... -> K, empty when one of them is missing
+    local f; K=
+    for f; do [ -n "${SIG[$f]:-}" ] || sigs "$f"; [ -n "${SIG[$f]:-}" ] || { K=; return; }; K+="${SIG[$f]} "; done
+}
+hash16() { # files... -> H
+    key_of "$@"
+    [ -n "$K" ] && H="${KNOWN[$K]:-}" && [ -n "$H" ] && return
+    H=$(cat "$@" 2>/dev/null | sha256sum | cut -c1-16)
+    [ -n "$K" ] && know "$K" "$H"
+}
+same() { # a b: the same content?
+    local k v
+    key_of "$1" "$2"; k="cmp $K"
+    [ -n "$K" ] || return 1
+    v="${KNOWN[$k]:-}"
+    [ -n "$v" ] || { cmp -s "$1" "$2" && v=1 || v=0; know "$k" "$v"; }
+    [ "$v" = 1 ]
+}
+patch_file() { # script in out: make out once; a script that doesn't fit this Wine build isn't tried on every start
+    [ -e "$3" ] && return
+    [ -e "$3.nofit" ] && return 1
+    python3 -I "$TOOLS/$1" "$2" "$3" >&2 && [ -e "$3" ] && return
+    rm -f "$3"; : > "$3.nofit"; return 1
+}
+sigs "$WINE_PE"/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32,comctl32_v6}.dll "$TOOLS"/*.py \
+    "$BUILD"/*_add.bin "$WINE_UNIX"/{win32u,winex11}.so "$(dirname "$WINE_PE")/i386-windows/wininet.dll" \
+    "$WINEPREFIX"/drive_c/windows/system32/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32}.dll \
+    "$WINEPREFIX"/drive_c/windows/winsxs/amd64_microsoft.windows.common-controls_*/comctl32.dll
 
 # ntdll (required) and wininet: functions Dassault's runtime needs that Wine
 # lacks, injected from the blobs tools/build.sh compiles.
@@ -110,7 +146,8 @@ for b in ntdll_add wininet_add shell32_add uxtheme_add user32_add; do
 done
 patch_dll() { # dll blob pe-inject-args...   (PATCH_POST=<tools script> IN OUT: applied afterwards)
     local dll=$1 blob=$2 sys="$WINE_PE/$1" out post="${PATCH_POST:-}"
-    out="$BUILD/${dll%.dll}-$(hash16 "$sys" "$BUILD/$blob.bin" ${post:+"$TOOLS/$post"}).dll"
+    hash16 "$sys" "$BUILD/$blob.bin" ${post:+"$TOOLS/$post"}
+    out="$BUILD/${dll%.dll}-$H.dll"
     if [ ! -e "$out" ]; then
         python3 -I "$TOOLS/pe-inject.py" "$sys" "$out.tmp" "$BUILD/$blob.bin" \
             "$BUILD/$blob.syms" "${@:3}" >&2 || exit 1
@@ -124,7 +161,7 @@ patch_dll() { # dll blob pe-inject-args...   (PATCH_POST=<tools script> IN OUT: 
     # Wine maps the prefix's system32 copy when there is one; a copy made before the patch existed is the
     # unpatched file, so cover it too
     local pc="$WINEPREFIX/drive_c/windows/system32/$1"
-    [ -e "$pc" ] && cmp -s "$pc" "$sys" && BINDS+=(--ro-bind "$out" "$pc")
+    [ -e "$pc" ] && same "$pc" "$sys" && BINDS+=(--ro-bind "$out" "$pc")
 }
 # Also: setjmp/longjmp work on a stack that is 8 bytes off, as the McMaster-Carr add-in's browser engine leaves
 # it; Wine's movdqa saves faulted and the browser's page processes crashed (tools/patch-ntdll-setjmp.py).
@@ -140,9 +177,9 @@ PATCH_POST=patch-wininet-seek.py patch_dll wininet.dll wininet_add --export Inte
 # The Installation Manager (sldIM.exe) is 32-bit, so the same fix goes into the i386 wininet.dll.
 NET32="$(dirname "$WINE_PE")/i386-windows/wininet.dll"
 if [ -e "$NET32" ]; then
-    NET32_FIXED="$BUILD/wininet32-$(hash16 "$NET32" "$TOOLS/patch-wininet-seek.py").dll"
-    [ -e "$NET32_FIXED" ] || python3 -I "$TOOLS/patch-wininet-seek.py" "$NET32" "$NET32_FIXED" >&2 || true
-    [ -e "$NET32_FIXED" ] && BINDS+=(--ro-bind "$NET32_FIXED" "$NET32")
+    hash16 "$NET32" "$TOOLS/patch-wininet-seek.py"
+    NET32_FIXED="$BUILD/wininet32-$H.dll"
+    patch_file patch-wininet-seek.py "$NET32" "$NET32_FIXED" && BINDS+=(--ro-bind "$NET32_FIXED" "$NET32")
 fi
 # shell32: SOLIDWORKS' "Show in Folder" calls SHOpenFolderAndSelectItems, which in Wine only works
 # with Wine's own explorer; show the file in the Linux file manager instead (tools/shell32_openfolder.c).
@@ -188,12 +225,12 @@ patch_dll opengl32.dll opengl32_add --replace wglGetProcAddress=wglGetProcAddres
 # and that copy is the one Wine maps, so bind the fixed file over both.
 CC6="$WINE_PE/comctl32_v6.dll"
 if [ -e "$CC6" ]; then
-    CC6_FIXED="$BUILD/comctl32_v6-$(cat "$CC6" "$TOOLS/patch-comctl32.py" | sha256sum | cut -c1-16).dll"
-    [ -e "$CC6_FIXED" ] || python3 -I "$TOOLS/patch-comctl32.py" "$CC6" "$CC6_FIXED" >&2
-    if [ -e "$CC6_FIXED" ]; then
+    hash16 "$CC6" "$TOOLS/patch-comctl32.py"
+    CC6_FIXED="$BUILD/comctl32_v6-$H.dll"
+    if patch_file patch-comctl32.py "$CC6" "$CC6_FIXED"; then
         BINDS+=(--ro-bind "$CC6_FIXED" "$CC6")
         for f in "$WINEPREFIX"/drive_c/windows/winsxs/amd64_microsoft.windows.common-controls_*/comctl32.dll; do
-            [ -e "$f" ] && cmp -s "$f" "$CC6" && BINDS+=(--ro-bind "$CC6_FIXED" "$f")
+            [ -e "$f" ] && same "$f" "$CC6" && BINDS+=(--ro-bind "$CC6_FIXED" "$f")
         done
     fi
 fi
@@ -206,9 +243,9 @@ fi
 W32U="$WINE_UNIX/win32u.so"
 W32U_BIND=
 if [ -e "$W32U" ]; then
-    W32U_FIXED="$BUILD/win32u-$(cat "$W32U" "$TOOLS/patch-win32u.py" | sha256sum | cut -c1-16).so"
-    [ -e "$W32U_FIXED" ] || python3 -I "$TOOLS/patch-win32u.py" "$W32U" "$W32U_FIXED" >&2
-    [ -e "$W32U_FIXED" ] && W32U_BIND="$W32U_FIXED"
+    hash16 "$W32U" "$TOOLS/patch-win32u.py"
+    W32U_FIXED="$BUILD/win32u-$H.so"
+    patch_file patch-win32u.py "$W32U" "$W32U_FIXED" && W32U_BIND="$W32U_FIXED"
 fi
 
 # NVIDIA mode (see SW_GPU above). SOLIDWORKS draws into the front buffer and presents with
@@ -227,10 +264,11 @@ sw_emulate_modeset() {
          f && /"EmulateModeset"="Y"/ { found = 1 } END { exit !found }' "$WINEPREFIX/user.reg" 2>/dev/null
 }
 if [ "$SW_GPU" = nvidia ]; then
-    W32U_NV="$BUILD/win32u-nvidia-$(cat "$W32U" "$TOOLS/patch-win32u.py" "$TOOLS/patch-win32u-nvidia.py" "$TOOLS/patch-win32u-memdc.py" 2>/dev/null | sha256sum | cut -c1-16).so"
+    hash16 "$W32U" "$TOOLS/patch-win32u.py" "$TOOLS/patch-win32u-nvidia.py" "$TOOLS/patch-win32u-memdc.py"
+    W32U_NV="$BUILD/win32u-nvidia-$H.so"
     if [ ! -e "$W32U_NV" ] && [ -n "$W32U_BIND" ]; then
-        python3 -I "$TOOLS/patch-win32u-nvidia.py" "$W32U_BIND" "$W32U_NV.fb" >&2 &&
-            python3 -I "$TOOLS/patch-win32u-memdc.py" "$W32U_NV.fb" "$W32U_NV" >&2
+        patch_file patch-win32u-nvidia.py "$W32U_BIND" "$W32U_NV.fb" &&
+            patch_file patch-win32u-memdc.py "$W32U_NV.fb" "$W32U_NV"
         rm -f "$W32U_NV.fb"
     fi
     # Wine 11.22 moved the code patch-win32u-nvidia.py changes, and no longer needs it: with
@@ -242,9 +280,9 @@ if [ "$SW_GPU" = nvidia ]; then
     if [ -e "$W32U_NV" ]; then
         W32U_BIND="$W32U_NV"
     elif [ -n "$W32U_BIND" ]; then
-        W32U_FB="$BUILD/win32u-fb-$(cat "$W32U" "$TOOLS/patch-win32u.py" "$TOOLS/patch-win32u-fbsurface.py" | sha256sum | cut -c1-16).so"
-        [ -e "$W32U_FB" ] || python3 -I "$TOOLS/patch-win32u-fbsurface.py" "$W32U_BIND" "$W32U_FB" >&2
-        [ -e "$W32U_FB" ] && W32U_BIND="$W32U_FB"
+        hash16 "$W32U" "$TOOLS/patch-win32u.py" "$TOOLS/patch-win32u-fbsurface.py"
+        W32U_FB="$BUILD/win32u-fb-$H.so"
+        patch_file patch-win32u-fbsurface.py "$W32U_BIND" "$W32U_FB" && W32U_BIND="$W32U_FB"
     fi
     if [ "${1:-}" = wine ] && [ -z "${SW_NV_REG:-}" ] && [ -e "$WINEPREFIX/user.reg" ]; then
         grep -qF '"DisabledExtensions"="GL_KTX_buffer_region"' "$WINEPREFIX/user.reg" ||
@@ -274,8 +312,9 @@ fi
 # (tools/patch-wineserver.py).
 WSRV="$(readlink -f "$(command -v wineserver)" 2>/dev/null)"
 if [ -n "$WSRV" ] && [ -e "$WSRV" ]; then
-    WSRV_FIXED="$BUILD/wineserver-$(cat "$WSRV" "$TOOLS/patch-wineserver.py" | sha256sum | cut -c1-16)"
-    [ -e "$WSRV_FIXED" ] || { python3 -I "$TOOLS/patch-wineserver.py" "$WSRV" "$WSRV_FIXED" >&2 && chmod +x "$WSRV_FIXED"; }
+    hash16 "$WSRV" "$TOOLS/patch-wineserver.py"
+    WSRV_FIXED="$BUILD/wineserver-$H"
+    [ -x "$WSRV_FIXED" ] || { patch_file patch-wineserver.py "$WSRV" "$WSRV_FIXED" && chmod +x "$WSRV_FIXED"; }
     [ -x "$WSRV_FIXED" ] && BINDS+=(--ro-bind "$WSRV_FIXED" "$WSRV")
 fi
 
@@ -286,9 +325,9 @@ fi
 # per-document taskbar entries (swtaskbar.dll below) out of Alt+Tab and the pager.
 X11="$WINE_UNIX/winex11.so"
 if [ -e "$X11" ]; then
-    X11_FIXED="$BUILD/winex11-focus-$(cat "$X11" "$TOOLS/patch-winex11-focus.py" | sha256sum | cut -c1-16).so"
-    [ -e "$X11_FIXED" ] || python3 -I "$TOOLS/patch-winex11-focus.py" "$X11" "$X11_FIXED" >&2
-    [ -e "$X11_FIXED" ] && BINDS+=(--ro-bind "$X11_FIXED" "$X11")
+    hash16 "$X11" "$TOOLS/patch-winex11-focus.py"
+    X11_FIXED="$BUILD/winex11-focus-$H.so"
+    patch_file patch-winex11-focus.py "$X11" "$X11_FIXED" && BINDS+=(--ro-bind "$X11_FIXED" "$X11")
 fi
 
 # Open/Save/Export dialogs: the desktop's own file dialog (kdialog, KDE's file picker as used
@@ -477,8 +516,9 @@ fi
 # It needs this Wine's request numbers; without them (or without the file) nothing changes.
 FAST=()
 if [ -e "$BUILD/swfast.so" ] && [ -n "$WSRV" ] && [[ "$BUILD" != *[:\ ]* ]]; then
-    REQS="$BUILD/requests-$(hash16 "$WSRV" "$TOOLS/server-requests.py")"
-    [ -e "$REQS" ] || { python3 -I "$TOOLS/server-requests.py" "$WSRV" > "$REQS.$$" && mv "$REQS.$$" "$REQS"; } || rm -f "$REQS.$$"
+    hash16 "$WSRV" "$TOOLS/server-requests.py"
+    REQS="$BUILD/requests-$H"
+    [ -e "$REQS" ] || { python3 -I "$TOOLS/server-requests.py" "$WSRV" > "$REQS.$$" && mv "$REQS.$$" "$REQS"; } || { rm -f "$REQS.$$"; : > "$REQS"; }
     [ -s "$REQS" ] && FAST=(--setenv LD_PRELOAD "$BUILD/swfast.so${LD_PRELOAD:+:$LD_PRELOAD}" --setenv SWFAST_REQ "$(cat "$REQS")"
         --setenv SWFAST "${SW_FAST:-1}" ${SW_STAT:+--setenv SWFAST_STAT "$SW_STAT"})
 fi
