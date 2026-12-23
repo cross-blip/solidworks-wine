@@ -26,5 +26,9 @@ for spec in "ntdll_add: ntdll_add" "wininet_add: wininet_setcookieex2 wininet_er
     objcopy -O binary build/$blob.elf build/$blob.bin
     nm build/$blob.elf > build/$blob.syms
 done
+# Preloaded into SOLIDWORKS: answers window-tree questions without the wineserver (swfast.c)
+gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o build/swfast.so.tmp swfast.c -ldl -lpthread
+mv -f build/swfast.so.tmp build/swfast.so      # never overwrite: a running SOLIDWORKS has the old file mapped
+ls -l build/swfast.so
 # sw-wine keys the patched DLLs on the blob, so changed blobs regenerate them
 ls -l build/*.bin

@@ -4,6 +4,8 @@
   swperf.py run OUT.tsv [--runs 3] [group ...]     groups: sync mem msg ipc sys gdi gl (default: all)
   swperf.py compare BEFORE.tsv AFTER.tsv           ratio > 1 = AFTER is faster
   swperf.py cpu SECONDS [program.exe ...]          CPU use of the prefix's programs and its wineserver
+  swperf.py calls STATFILE [SECONDS]               wineserver requests of a program started with SW_STAT=<prefix>
+                                                   (file <prefix>.<pid>): so far, or during the next SECONDS
 
 run uses WINEPREFIX and every SW_* setting of the calling shell, so two settings are compared with
   SW_SYNC=server swperf.py run a.tsv; SW_SYNC=ntsync swperf.py run b.tsv; swperf.py compare a.tsv b.tsv
@@ -12,7 +14,9 @@ On Windows run swperf.exe itself, save its output to a file, and give that file 
 Each value is the median of the runs; each run is already the best of 5. Standard library only.
 """
 import os
+import shutil
 import statistics
+import struct
 import subprocess
 import sys
 import time
@@ -90,6 +94,26 @@ def cpu(secs, names):
         print("%-28s %6.1f %% of one core" % (label, 100 * s / t))
 
 
+def calls(path, secs):
+    """Requests by number from tools/swfast.c's counters: {count, ns, answered without the server}."""
+    def read():
+        with open(path, "rb") as f:
+            return struct.unpack("<3072Q", f.read(24576))
+    server = os.path.realpath(shutil.which("wineserver") or sys.exit("no wineserver in PATH"))
+    names = subprocess.run([sys.executable, "-I", os.path.join(HERE, "..", "server-requests.py"), "--all", server],
+                           stdout=subprocess.PIPE, text=True, check=True).stdout.split()[1::2]
+    a = (0,) * 3072
+    if secs:
+        a = read()
+        time.sleep(secs)
+    d = [y - x for x, y in zip(a, read())]
+    rows = sorted(((d[i + 1] / 1e6, d[i], d[i + 2], names[i // 3] if i // 3 < len(names) else "?")
+                   for i in range(0, 3072, 3) if d[i]), reverse=True)
+    print("%-28s %9s %9s %9s %8s" % ("request", "count", "answered", "total ms", "us each"))
+    for ms, n, ans, name in rows[:25] + [(sum(r[0] for r in rows), sum(r[1] for r in rows), sum(r[2] for r in rows), "all")]:
+        print("%-28s %9d %9d %9.1f %8.2f" % (name, n, ans, ms, 1000 * ms / n if n else 0))
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) >= 2 and a[0] == "run":
@@ -103,5 +127,7 @@ if __name__ == "__main__":
         compare(a[1], a[2])
     elif len(a) >= 2 and a[0] == "cpu":
         cpu(float(a[1]), [x.lower() for x in a[2:]])
+    elif len(a) in (2, 3) and a[0] == "calls":
+        calls(a[1], float(a[2]) if len(a) == 3 else 0)
     else:
         sys.exit(__doc__)

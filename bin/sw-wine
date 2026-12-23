@@ -22,6 +22,8 @@
 #                default: ~/.config/sw-wine/gpu if it exists, else the system's default (integrated) GPU
 #   SW_SYNC      ntsync = use the kernel's NT synchronisation driver (/dev/ntsync, Linux 6.14+): much faster
 #                locks and events; server = through the wineserver (default). Also ~/.config/sw-wine/sync
+#   SW_FAST      0 = don't answer SOLIDWORKS' window-order questions without the wineserver (tools/swfast.c)
+#   SW_STAT      file prefix: count and time SOLIDWORKS' wineserver requests there (tools/perf/swperf.py calls)
 #   SW_FILEDLG   wine = Wine's own Open/Save dialogs instead of KDE's (kdialog)
 #   SW_TASKBAR   wine = no per-document taskbar entries (Wine's own TaskbarList)
 #   SW_WINE_PE   Wine's x86_64-windows directory, if it is not found automatically
@@ -470,4 +472,14 @@ if [ "${1:-}" = wine ] && [ -d "$HOME/.local/share/applications" ] && [ -e "$WIN
     done
     [ -n "$ASSOC_NEW" ] && command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
 fi
-exec bwrap "${USERNS[@]}" --dev-bind / / "${BINDS[@]}" -- "$@"
+# After every message SOLIDWORKS walks its ~550 child windows to refresh the toolbars; each step was a wineserver
+# request, about 11 ms after every click or API call. tools/swfast.so, preloaded, answers them inside SOLIDWORKS.
+# It needs this Wine's request numbers; without them (or without the file) nothing changes.
+FAST=()
+if [ -e "$BUILD/swfast.so" ] && [ -n "$WSRV" ] && [[ "$BUILD" != *[:\ ]* ]]; then
+    REQS="$BUILD/requests-$(hash16 "$WSRV" "$TOOLS/server-requests.py")"
+    [ -e "$REQS" ] || { python3 -I "$TOOLS/server-requests.py" "$WSRV" > "$REQS.$$" && mv "$REQS.$$" "$REQS"; } || rm -f "$REQS.$$"
+    [ -s "$REQS" ] && FAST=(--setenv LD_PRELOAD "$BUILD/swfast.so${LD_PRELOAD:+:$LD_PRELOAD}" --setenv SWFAST_REQ "$(cat "$REQS")"
+        --setenv SWFAST "${SW_FAST:-1}" ${SW_STAT:+--setenv SWFAST_STAT "$SW_STAT"})
+fi
+exec bwrap "${USERNS[@]}" --dev-bind / / "${BINDS[@]}" "${FAST[@]}" -- "$@"

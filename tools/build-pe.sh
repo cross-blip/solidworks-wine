@@ -54,9 +54,10 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w 
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/autoattach.exe \
         autoattach.c
 ls -l build/autoattach.exe
-# Benchmark and stress test (tools/perf): the same .exe files also run on Windows
+# Benchmark, stress test (tools/perf) and swfast.so's test: the same .exe files also run on Windows
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" sh -c '
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/swperf.exe perf/swperf.c \
         -lole32 -loleaut32 -luuid -lgdi32 -luser32 -ladvapi32 -lopengl32 &&
-    x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/syncstress.exe perf/syncstress.c'
-ls -l build/swperf.exe build/syncstress.exe
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/syncstress.exe perf/syncstress.c &&
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/treetest.exe tests/treetest.c -luser32'
+ls -l build/swperf.exe build/syncstress.exe build/treetest.exe
