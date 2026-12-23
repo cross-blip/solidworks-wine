@@ -1076,7 +1076,7 @@ static LRESULT CALLBACK mru_hook(int code, WPARAM removed, LPARAM lp)
         is_main_frame(root = GetAncestor(msg->hwnd, GA_ROOT)))
         subclass_frame(frame = root);
     if (code == HC_ACTION && frame && msg->hwnd && (root = GetAncestor(msg->hwnd, GA_ROOT)) != frame &&
-        !GetPropW(root, prop_mini) && is_mini_frame(root, frame))
+        is_mini_frame(root, frame) && !GetPropW(root, prop_mini))   /* in this order: GetProp asks the wineserver */
         subclass_mini_frame(root);
 
     if (code == HC_ACTION && removed == PM_REMOVE && msg->message == WM_COMMAND && !msg->lParam &&
