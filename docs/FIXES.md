@@ -103,13 +103,27 @@ These came up installing SOLIDWORKS Standard 2026 SP5.2 with the SOLIDWORKS Inst
 
 ## Speed
 
-Measured with `tools/perf/swperf.py` and `swfast`'s counters. Compare before and after with the same machine, power setting and SOLIDWORKS window.
+Measured with `tools/perf/swperf.py` and `swfast`'s counters. Compare before and after with the same machine, power setting and SOLIDWORKS window, on screen (minimised, everything looks fast), and make sure no wineserver runs with `WINEDEBUG` set: it keeps the setting of whatever started it.
+
+SOLIDWORKS 2026 SP5.2 on an i7-11375H, NVIDIA RTX 3070, Wine 11.22, through COM from another process. Median of two sessions each, `SW_FAST=0` against the default:
+
+| | off | on |
+|---|---|---|
+| Recent window (R) opens | 0.99 to 1.06 s | 0.34 to 0.36 s |
+| Simplest call | 7.3 ms | 1.1 ms |
+| Rotate, zoom, redraw | 57 ms | 34 ms |
+| Sketch line | 121 ms | 90 ms |
+| Extrude | 872 ms | 728 ms |
+| New part | 605 ms | 522 ms |
+| Open a part | 790 ms | 704 ms |
+| Save | 247 ms | 214 ms |
+| Rebuild | 250 ms | 230 ms |
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Every click, API call or view step costs an extra 11 ms or more | After each message SOLIDWORKS (MFC idle processing) walks its ~550 child windows with `GetTopWindow`/`GetWindow` to refresh the toolbars. Windows reads that from memory shared with the kernel; Wine asks the wineserver for every step, about 1,700 requests of ~7 µs | `tools/swfast.c` (`tools/build/swfast.so`), preloaded by `sw-wine`, replaces `wine_server_call` inside `sldworks.exe`. It fetches the window tree with one request and answers the walk from it. The copy is dropped after 4 ms, after any message, and after any change this process makes to the tree. A walk over 545 windows went from 28 ms to 0.7 ms in `tools/tests/treetest.c`. Request numbers change between Wine versions, so `tools/server-requests.py` reads them out of the installed wineserver; when it can't, nothing is preloaded. `SW_FAST=0` turns it off |
+| Every click, API call or view step costs an extra 11 ms or more | After each message SOLIDWORKS (MFC idle processing) walks its ~550 child windows with `GetTopWindow`/`GetWindow` to refresh the toolbars. Windows reads that from memory shared with the kernel; Wine asks the wineserver for every step, about 1,700 requests of ~7 µs | `tools/swfast.c` (`tools/build/swfast.so`), preloaded by `sw-wine`, replaces `wine_server_call` inside `sldworks.exe`. It fetches the window tree with one request and answers the walk from it. The copy is renewed after 4 ms, after any message, and after any change this process makes to the tree. A walk over 545 windows went from 28 ms to 0.7 ms in `tools/tests/treetest.c`. Request numbers change between Wine versions, so `tools/server-requests.py` reads them out of the installed wineserver; when it can't, nothing is preloaded. `SW_FAST=0` turns it off |
 | Would ntsync help? | `SW_SYNC=ntsync` makes locks and event waits 12 to 19 times faster (10 µs to 0.5 µs) and thread handoffs 2.7 times, but window messages, COM calls, files and OpenGL stay the same | Still off. On Wine 11.22 the November assertion did not come back, but `ngen update /force` for 32-bit .NET failed in 2 of 2 runs with it ("RPC call failed", 0x800706BF) and in 0 of 2 without. (The 64-bit one failed both ways.) Try again on a newer Wine with `tools/perf/syncstress.c` and `ngen` |
-| The Recent window (R) takes 4 to 6 seconds to appear | SOLIDWORKS loads many icons as PNGs with text notes in them. For each picture Wine's `windowscodecs.dll` lists the installed decoders from the registry, and for each note all the metadata readers, dozens of wineserver requests a time | `tools/swregcache.c`, linked into `swtaskbar.dll`, points that DLL's registry imports (in SOLIDWORKS' memory only) at versions that remember the answers. `tools/tests/wictest.c` compares every decoded pixel and note with and without it: a PNG with 5 notes takes 0.31 ms instead of 5.0, a plain one 0.11 instead of 1.7 (test machine). `SW_FAST=0` turns it off too |
+| The Recent window (R) takes 1 second to appear, and 4 to 6 on a busy machine | SOLIDWORKS loads many icons as PNGs with text notes in them. For each picture Wine's `windowscodecs.dll` lists the installed decoders from the registry, and for each note all the metadata readers, dozens of wineserver requests a time | `tools/swregcache.c`, linked into `swtaskbar.dll`, points that DLL's registry imports (in SOLIDWORKS' memory only) at versions that remember the answers. `tools/tests/wictest.c` compares every decoded pixel and note with and without it: a PNG with 5 notes takes 0.31 ms instead of 5.0, a plain one 0.11 instead of 1.7 (test machine). `SW_FAST=0` turns it off too |
 | `sw-wine` itself took 0.18 s per command | It hashed ~14 Wine files on every start, and ran again every patcher that doesn't fit the installed Wine | The hashes are remembered under each file's inode, size and times (`tools/build/.known`), and a patcher that doesn't fit leaves a `.nofit` file. `tools/build.sh` clears those. 185 ms became 61 ms on an i7-11375H |
 
 `SW_STAT=<prefix>` makes SOLIDWORKS write wineserver request counts and times to `<prefix>.<pid>`; `tools/perf/swperf.py calls <file> [seconds]` lists them, the busiest first. Use it to find the next thing worth fixing.
