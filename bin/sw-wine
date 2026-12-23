@@ -20,6 +20,8 @@
 #   SW_GPU       nvidia = 3D view on an NVIDIA GPU via PRIME render offload (hybrid laptops);
 #                software = Mesa llvmpipe (a desktop whose only GPU is NVIDIA: see below);
 #                default: ~/.config/sw-wine/gpu if it exists, else the system's default (integrated) GPU
+#   SW_SYNC      ntsync = use the kernel's NT synchronisation driver (/dev/ntsync, Linux 6.14+): much faster
+#                locks and events; server = through the wineserver (default). Also ~/.config/sw-wine/sync
 #   SW_FILEDLG   wine = Wine's own Open/Save dialogs instead of KDE's (kdialog)
 #   SW_TASKBAR   wine = no per-document taskbar entries (Wine's own TaskbarList)
 #   SW_WINE_PE   Wine's x86_64-windows directory, if it is not found automatically
@@ -81,11 +83,14 @@ WINE_PE="${SW_WINE_PE:-}"
 [ -e "$WINE_PE/ntdll.dll" ] || { echo "sw-wine: set SW_WINE_PE to Wine's x86_64-windows directory" >&2; exit 1; }
 WINE_UNIX="$(dirname "$WINE_PE")/x86_64-unix"
 
-# Hide /dev/ntsync: wineserver then falls back to server-side synchronisation.
+# Hide /dev/ntsync: wineserver then falls back to server-side synchronisation (SW_SYNC=server, the default).
+# SW_SYNC=ntsync leaves it visible. Only the wineserver opens the device, so this takes effect when the
+# prefix's wineserver starts.
+SW_SYNC="${SW_SYNC:-$(cat "$HOME/.config/sw-wine/sync" 2>/dev/null)}"
 NOSYNC="$BUILD/.no-ntsync"
 [ -e "$NOSYNC" ] || { : > "$NOSYNC"; chmod 000 "$NOSYNC"; }
 BINDS=()
-[ -e /dev/ntsync ] && BINDS+=(--bind "$NOSYNC" /dev/ntsync)
+[ -e /dev/ntsync ] && [ "$SW_SYNC" != ntsync ] && BINDS+=(--bind "$NOSYNC" /dev/ntsync)
 
 # Wine's computer name is the hostname cut to 15 characters. SOLIDWORKS resolves
 # it at startup and stalls ("Loading registry...") on DNS timeouts when Linux
