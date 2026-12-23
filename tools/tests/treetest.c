@@ -82,6 +82,17 @@ int main(int argc, char **argv)
     for (int i = 0; i < 50; i++) { ngot = 0; walk(root); PostMessageW(root, WM_USER, 0, 0); while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); }
     QueryPerformanceCounter(&t1); printf("one walk over %d windows: %.0f us\n", ngot, (t1.QuadPart - t0.QuadPart) * 1e6 / f.QuadPart / 50);
     check(root, "start");
+    /* as in SOLIDWORKS: many other top-level windows, and popups that come and go (they must not fill the table) */
+    for (int i = 0; i < 1500; i++) { HWND w = CreateWindowExW(0, L"treetest", L"", WS_POPUP, 0, 0, 5, 5, root, 0, 0, 0); GetWindow(w, GW_OWNER); GetWindow(w, GW_HWNDNEXT); if (i < 1380) DestroyWindow(w); }
+    LARGE_INTEGER t2, t3;
+    while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); 
+    HWND late = CreateWindowExW(0, L"treetest", L"", WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, 0, 0, 0, 0);       /* a window opened after them */
+    for (int i = 0; i < 545; i++) CreateWindowExW(WS_EX_NOPARENTNOTIFY, L"treetest", L"", WS_CHILD | WS_VISIBLE, 0, 0, 5, 5, late, 0, 0, 0);
+    ngot = 0; walk(late); QueryPerformanceCounter(&t2);
+    for (int i = 0; i < 50; i++) { ngot = 0; walk(late); PostMessageW(root, WM_USER, 0, 0); while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); }
+    QueryPerformanceCounter(&t3); printf("%d windows opened after 1500 popups: %.0f us\n", ngot, (t3.QuadPart - t2.QuadPart) * 1e6 / f.QuadPart / 50);
+    if (t3.QuadPart - t2.QuadPart > 4 * (t1.QuadPart - t0.QuadPart)) { puts("FAIL slower after the popups"); fails++; }
+    DestroyWindow(late);
     srand(1); for (int i = 0; i < rounds && !fails; i++) { mutate(root, frames, nf); if (rand() % 3 == 0) { for (int k = rand() % 4; k--;) GetWindow(any(), GW_HWNDNEXT); mutate(root, frames, nf); } char s[40]; sprintf(s, "round %d", i); check(root, s); }
     HANDLE th[2] = { CreateThread(0, 0, reader, 0, 0, 0), CreateThread(0, 0, other_thread, frames, 0, 0) };   /* other threads */
     while (MsgWaitForMultipleObjects(1, &th[1], 0, 20000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) { while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); mutate(root, frames, nf); ngot = 0; walk(root); }

@@ -515,6 +515,7 @@ fi
 # request, about 11 ms after every click or API call. tools/swfast.so, preloaded, answers them inside SOLIDWORKS.
 # It needs this Wine's request numbers; without them (or without the file) nothing changes.
 FAST=()
+[ -n "${SW_STAT:-}" ] || { [ -e "$HOME/.config/sw-wine/stat" ] && read -r SW_STAT < "$HOME/.config/sw-wine/stat"; }
 if [ -e "$BUILD/swfast.so" ] && [ -n "$WSRV" ] && [[ "$BUILD" != *[:\ ]* ]]; then
     hash16 "$WSRV" "$TOOLS/server-requests.py"
     REQS="$BUILD/requests-$H"

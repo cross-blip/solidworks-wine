@@ -226,7 +226,7 @@ The Installation Manager's pages can also be driven from a terminal with `tools/
 | `SW_FILEDLG=wine` | Wine's own Open/Save dialogs instead of KDE's |
 | `SW_TASKBAR=wine` | No per-document taskbar entries |
 | `SW_FAST=0` | Without the preloaded library that speeds up SOLIDWORKS' window checks ([FIXES.md](docs/FIXES.md#speed)) |
-| `SW_STAT=<prefix>` | Count and time wineserver requests into `<prefix>.<pid>`; read them with `tools/perf/swperf.py calls` |
+| `SW_STAT=<prefix>` | Count and time wineserver requests into `<prefix>.<pid>`; read them with `tools/perf/swperf.py calls`. Also read from `~/.config/sw-wine/stat`, for a start from the desktop icon |
 | `SW_SYNC=ntsync` | Leave `/dev/ntsync` visible (experimental); takes effect when the prefix's wineserver starts |
 | `SW_WINE_PE` | Wine's `x86_64-windows` folder, if not found automatically |
 | `SW_WV2_EXTRA` | Extra WebView2 arguments, e.g. `--remote-debugging-port=9222` for `tools/sim-cdp.py` |

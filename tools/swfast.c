@@ -46,7 +46,7 @@ unsigned int wine_server_call(void *req);
 #define PASS 8
 #define TABLE 16384            /* hash slots, a power of two */
 #define MAX_LIST 8192          /* windows in one snapshot */
-#define ROOTS 64
+#define ROOTS 1024             /* top-level windows; SOLIDWORKS has about 100, and popups come and go */
 #define NREQ 1024
 #define SWP_NOZORDER 4
 
@@ -80,7 +80,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, setup_lock = PTHREAD_MU
 static uint64_t gen = 1;      /* changes whenever a snapshot may be out of date */
 static struct node table[TABLE];
 static struct root roots[ROOTS];
-static uint32_t used, epoch, bad, list_buf[MAX_LIST];
+static uint32_t used, full, epoch, bad, list_buf[MAX_LIST];
 /* windows whose parent or owner this process changed, forgotten at the next locked use */
 static uint32_t dirty[256], dirty_head, dirty_tail;
 
@@ -156,7 +156,7 @@ static void forget_all(void)
 {
     memset(table, 0, sizeof(table));
     memset(roots, 0, sizeof(roots));
-    used = 0;
+    used = full = 0;
 }
 
 static unsigned int ask_tree(uint32_t h, struct request *r)
@@ -177,7 +177,8 @@ static struct node *learn(uint32_t h, const struct request *reply, int depth)
     int root = -2, i;
 
     if (n->h) return n;
-    if (depth > 100 || used > TABLE / 2) return NULL;
+    if (depth > 100) return NULL;
+    if (used > TABLE / 2) { full = 1; return NULL; }
     if (!reply)
     {
         if (ask_tree(h, &r)) return NULL;
@@ -193,7 +194,7 @@ static struct node *learn(uint32_t h, const struct request *reply, int depth)
         else                                    /* h is a top-level window: a root */
         {
             for (i = 0; i < ROOTS && roots[i].h; i++) ;
-            if (i == ROOTS) return NULL;
+            if (i == ROOTS) { full = 1; return NULL; }
             memset(&roots[i], 0, sizeof(roots[i]));
             roots[i].h = h;
             root = i;
@@ -237,7 +238,7 @@ static int renew(struct root *r)
         /* the list is depth first in Z order, so a window's parent is on the stack */
         if (!(n = learn(list_buf[i], NULL, 0)))
         {
-            if (used > TABLE / 2) { forget_all(); return 0; }
+            if (full) { forget_all(); return 0; }
             r->epoch = ++epoch;                  /* it went away just now: next time */
             return 0;
         }
@@ -263,7 +264,8 @@ static void forget_dirty(void)
 {
     uint32_t head = __atomic_load_n(&dirty_head, __ATOMIC_ACQUIRE);
 
-    if (head == dirty_tail) return;
+    /* full: of closed windows, mostly. Start again, or the new ones would go to the server from now on */
+    if (head == dirty_tail && !full) return;
     /* removing one entry would break the hash chains, and whole subtrees may have moved */
     dirty_tail = head;
     forget_all();
