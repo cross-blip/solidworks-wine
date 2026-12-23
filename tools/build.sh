@@ -31,6 +31,9 @@ done
 # Preloaded into SOLIDWORKS: answers window-tree questions without the wineserver (swfast.c)
 gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o build/swfast.so.tmp swfast.c -ldl -lpthread
 mv -f build/swfast.so.tmp build/swfast.so      # never overwrite: a running SOLIDWORKS has the old file mapped
-ls -l build/swfast.so
+# Also preloaded: an X11 error doesn't end SOLIDWORKS (swxerror.c)
+gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o build/swxerror.so.tmp swxerror.c -ldl
+mv -f build/swxerror.so.tmp build/swxerror.so
+ls -l build/swfast.so build/swxerror.so
 # sw-wine keys the patched DLLs on the blob, so changed blobs regenerate them
 ls -l build/*.bin
