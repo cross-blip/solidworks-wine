@@ -55,6 +55,7 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <dwmapi.h>
+#include "swregcache.h"
 
 static const WCHAR prop_frame[] = L"swtaskbar.frame", prop_proc[] = L"swtaskbar.proc";
 static const WCHAR prop_active[] = L"swtaskbar.active";    /* on the frame: the active document's proxy */
@@ -1104,6 +1105,12 @@ static HRESULT WINAPI factory_CreateInstance(IClassFactory *iface, IUnknown *out
     *ppv = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
     install_mru_hook();   /* SOLIDWORKS creates the taskbar object on its GUI thread */
+    {
+        static LONG once;
+        char fast[4];
+        if (!InterlockedExchange(&once, 1) && (GetEnvironmentVariableA("SWFAST", fast, sizeof(fast)) != 1 || fast[0] != '0'))
+            regcache_install();   /* pictures load faster (swregcache.c); SW_FAST=0 leaves it out */
+    }
     if (!(wine = LoadLibraryW(L"explorerframe.dll")) ||
         !(get_class = (void *)GetProcAddress(wine, "DllGetClassObject"))) return CLASS_E_CLASSNOTAVAILABLE;
     if (FAILED(hr = get_class(&CLSID_TaskbarList, &IID_IClassFactory, (void **)&cf))) return hr;
