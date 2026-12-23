@@ -29,10 +29,12 @@ static DWORD WINAPI duper(void *a) { (void)a; HANDLE me = GetCurrentProcess(); L
     WaitForSingleObject(e, 0); DuplicateHandle(me, e, me, &d, 0, 0, DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE); SetEvent(d); WaitForSingleObject(d, 10);
     WaitForSingleObject(me, 0); WaitForSingleObject(GetCurrentThread(), 0); CloseHandle(d); } return 0; }
 static HANDLE busy_t[4];
-static DWORD WINAPI busy(void *a) { HANDLE e = CreateEventW(0, 0, 0, 0); (void)a; while (!stop) { SetEvent(e); WaitForSingleObject(e, INFINITE); HANDLE x = CreateEventW(0, 0, 0, 0); SetEvent(x); CloseHandle(x); InterlockedIncrement(&ops['b']); } CloseHandle(e); return 0; }
+/* its event is made before the closer starts: made here, it could get a handle value the waiters still wait on, and
+ * one of them would take its signal */
+static DWORD WINAPI busy(void *e) { while (!stop) { SetEvent(e); WaitForSingleObject(e, INFINITE); HANDLE x = CreateEventW(0, 0, 0, 0); SetEvent(x); CloseHandle(x); InterlockedIncrement(&ops['b']); } return 0; }
 static DWORD WINAPI suspender(void *a) { CONTEXT c; (void)a; LOOP('s') { for (int i = 0; i < 4; i++) if (SuspendThread(busy_t[i]) != (DWORD)-1) {
     c.ContextFlags = CONTEXT_FULL; GetThreadContext(busy_t[i], &c); ResumeThread(busy_t[i]); } } return 0; }
-static DWORD WINAPI killer(void *a) { (void)a; LOOP('t') { HANDLE t = CreateThread(0, 0, busy, 0, 0, 0); Sleep(rand() % 4); TerminateThread(t, 1); WaitForSingleObject(t, 1000); CloseHandle(t); } return 0; }
+static DWORD WINAPI killer(void *a) { (void)a; LOOP('t') { HANDLE e = CreateEventW(0, 0, 0, 0), t = CreateThread(0, 0, busy, e, 0, 0); Sleep(rand() % 4); TerminateThread(t, 1); WaitForSingleObject(t, 1000); CloseHandle(t); CloseHandle(e); } return 0; }
 static DWORD WINAPI files(void *a) { wchar_t d[MAX_PATH], f[MAX_PATH]; char b[64]; DWORD n; GetTempPathW(MAX_PATH, d); swprintf(f, MAX_PATH, L"%lsst%d.tmp", d, (int)(INT_PTR)a);
     LOOP('f') { HANDLE h = CreateFileW(f, GENERIC_READ | GENERIC_WRITE, 7, 0, CREATE_ALWAYS, 0, 0); HANDLE m, e = CreateEventW(0, 0, 1, 0);
     WriteFile(h, b, 64, &n, 0); m = CreateFileMappingW(h, 0, PAGE_READWRITE, 0, 4096, 0); WaitForSingleObject(e, 0); WaitForSingleObject(h, 0); CloseHandle(m); CloseHandle(h); CloseHandle(e); } return 0; }
@@ -41,11 +43,12 @@ static DWORD WINAPI procs(void *a) { wchar_t c[MAX_PATH + 16], x[MAX_PATH]; (voi
     DuplicateHandle(GetCurrentProcess(), e, pi.hProcess, &d, 0, 0, DUPLICATE_SAME_ACCESS); WaitForSingleObject(pi.hProcess, 20000); CloseHandle(e); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } } return 0; }
 int main(int argc, char **argv)
 {
-    int secs = argc > 1 ? atoi(argv[1]) : 20; const char *l = argc > 2 ? argv[2] : "a"; HANDLE t[32]; int n = 0; LONG last = -1, same = 0;
+    int secs = argc > 1 ? atoi(argv[1]) : 20; const char *l = argc > 2 ? argv[2] : "a"; HANDLE t[32], ev[4]; int n = 0; LONG last = -1, same = 0;
     if (argc > 1 && !strcmp(argv[1], "noop")) return 0;
+    for (int i = 0; i < 4; i++) ev[i] = CreateEventW(0, 0, 0, 0);
 #define GO(c, fn, k) if (want(l, c)) for (int i = 0; i < k; i++) t[n++] = CreateThread(0, 0, fn, (void *)(INT_PTR)i, 0, 0)
     GO('h', churn, 4); GO('c', closer, 1); GO('c', waiter, 3); GO('d', duper, 2);
-    if (want(l, 's')) for (int i = 0; i < 4; i++) t[n++] = busy_t[i] = CreateThread(0, 0, busy, 0, 0, 0);
+    if (want(l, 's')) for (int i = 0; i < 4; i++) t[n++] = busy_t[i] = CreateThread(0, 0, busy, ev[i], 0, 0);
     GO('s', suspender, 1); GO('t', killer, 1); GO('f', files, 3); GO('p', procs, 1);
     for (int i = 0; i < secs; i++) { Sleep(1000); LONG b = beat; if (b == last) { if (++same > 10) { printf("HANG after %d s\n", i); fflush(stdout); TerminateProcess(GetCurrentProcess(), 3); } } else same = 0; last = b; }
     stop = 1; for (int i = 0; i < n; i++) if (WaitForSingleObject(t[i], 20000)) { printf("HANG: thread %d did not stop\n", i); fflush(stdout); TerminateProcess(GetCurrentProcess(), 3); }
