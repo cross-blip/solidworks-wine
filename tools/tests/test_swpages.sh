@@ -1,6 +1,7 @@
 #!/bin/bash
 # swpages.so: a program file's section at a 512-byte file position is mapped like the bytes in the file, and
-# processes share the copy. Without it, or when no copy can be made, mmap() refuses as before. Needs no Wine.
+# processes share the copy. Without it, or when no copy can be made, mmap() refuses as before. And memset() does
+# what memset() does, but takes no memory for zeros over zeros. Needs no Wine.
 set -e
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
@@ -52,4 +53,29 @@ for f in $(find "$T/c" -type f); do chmod u+w "$f"; truncate -s 4096 "$f"; done
 is "a damaged copy is not used" "$(run "$T/f" 1536 2998272)" "refused 1"
 rm -f "$T"/c/*; chmod 500 "$T/c"; is "a folder that can't be written" "$(run "$T/f" 1536 2998272)" "refused 1"
 chmod 700 "$T/c"; is "a full disk" "$(ulimit -f 1000; trap '' XFSZ; run "$T/f" 1536 2998272)" "refused 1"; is "leaves nothing behind" "$(files)" 0
+cat > "$T/zero.c" <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+static long rss(void) { long a, b; FILE *f = fopen("/proc/self/statm", "r"); if (fscanf(f, "%ld %ld", &a, &b) != 2) exit(9); fclose(f); return b * 4096; }
+int main(void)
+{
+    size_t size = 64 << 20, i, k, n, off; char *p, *q; long before; void *(*volatile set)(void *, int, size_t) = memset;
+    p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); madvise(p, size, MADV_NOHUGEPAGE);
+    q = malloc(1 << 20); before = rss();
+    if (set(p, 0, size) != p) return puts("return value"), 1;
+    printf("%s\n", rss() - before < 1 << 20 ? "no memory" : "memory");
+    for (k = 0; k < 600; k++) {                 /* any start, length and value, over random bytes, some pages zero */
+        off = rand() % 9000; n = k % 3 ? rand() % 300000 : rand() % 200; int c = k % 4 ? 0 : k % 2 ? 256 : 0x1a5;
+        for (i = 0; i < 320000; i += 4) *(int *)(p + i) = i / 4096 % 3 ? rand() | 1 : 0;
+        memcpy(q, p, 320000); set(p + off, c, n);
+        for (i = 0; i < 320000; i++) if (p[i] != (i >= off && i < off + n ? (char)c : q[i])) return printf("byte %zu\n", i), 1;
+    }
+    puts("same"); return 0;
+}
+C
+gcc -O1 -fno-builtin -o "$T/zero" "$T/zero.c"
+is "memset, plain" "$("$T/zero" | tr '\n' ' ')" "memory same "
+is "memset, swpages" "$(LD_PRELOAD="$T/swpages.so" "$T/zero" | tr '\n' ' ')" "no memory same "
 echo ok

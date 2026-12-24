@@ -34,7 +34,7 @@ mv -f build/swfast.so.tmp build/swfast.so      # never overwrite: a running SOLI
 # Also preloaded: an X11 error doesn't end SOLIDWORKS (swxerror.c)
 gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o build/swxerror.so.tmp swxerror.c -ldl
 mv -f build/swxerror.so.tmp build/swxerror.so
-# Also preloaded: the processes share one copy of the big program files (swpages.c)
+# Also preloaded: the processes share the big program files, and no memory for tables of zeros (swpages.c)
 gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o build/swpages.so.tmp swpages.c
 mv -f build/swpages.so.tmp build/swpages.so
 ls -l build/swfast.so build/swxerror.so build/swpages.so

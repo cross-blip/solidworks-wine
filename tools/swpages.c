@@ -1,22 +1,32 @@
-/* swpages.so: Wine processes share one copy of the big program files they load.
+/* swpages.so: less memory for SOLIDWORKS and its web panels, in two ways. Preloaded by sw-wine; SW_PAGES=0: not.
  *
+ * 1. The processes share one copy of the big program files they load.
  * Windows program files keep their sections at 512-byte file positions. Linux can only map a file from a
  * page (4096 byte) position, so Wine's map_file_into_view gets EINVAL from mmap() and reads the section into
  * private memory instead: every web panel process of SOLIDWORKS held its own 250 MB libcef.dll or 330 MB
  * msedge.dll, together over half of the memory, and none of it could be dropped without swap.
  *
- * This library, preloaded by sw-wine, makes that mmap() work: the section is copied once to a file of its own
+ * The mmap() here makes that work: the section is copied once to a file of its own
  * in SWPAGES_DIR, where it starts on a page, and that file is mapped, private (copy-on-write) as asked for.
  * The program files stay as they are. Whatever goes wrong, the answer is the old EINVAL and Wine reads as before.
  *
  * A copy is named after the inode, size and times of its program file, so an updated file gets new copies;
  * sw-wine deletes the ones not used for a month. Copies are never written to again: a running SOLIDWORKS has
- * them mapped. Off without SWPAGES_DIR (SW_PAGES=0). Test: tools/tests/test_swpages.sh. */
+ * them mapped. Without SWPAGES_DIR this part is off.
+ *
+ * 2. Zeros are not written over zeros.
+ * Wine keeps a byte for every page of reserved addresses, and writes them all when a program reserves (its
+ * set_page_vprot). A browser reserves over a terabyte that it hardly uses, which made a table of 365 MB of
+ * zeros in each panel. New memory is zeros already, and reading it takes none: the memset() here looks first.
+ *
+ * Test: tools/tests/test_swpages.sh. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
@@ -25,6 +35,27 @@
 
 #define PAGE 4096
 #define SMALLEST (256 << 10)      /* below this a copy saves less than it costs in files */
+#define BIG_ZEROS (64 << 10)       /* a table for 256 MB of addresses */
+
+/* libc's own memset, by a name that is not replaced here (and in a way that gcc doesn't turn back into memset) */
+void *libc_memset(void *dst, int c, size_t n, size_t room) __asm__("__memset_chk");
+
+__attribute__((visibility("default")))
+void *memset(void *dst, int c, size_t n)
+{
+    static const char zeros[PAGE];
+    char *p = dst, *end = p + n;
+
+    if ((unsigned char)c || n < BIG_ZEROS) return libc_memset(dst, c, n, -1);
+    while (p < end)
+    {
+        size_t part = PAGE - ((uintptr_t)p & (PAGE - 1));
+        if (part > (size_t)(end - p)) part = end - p;
+        if (memcmp(p, zeros, part)) libc_memset(p, 0, part, -1);
+        p += part;
+    }
+    return dst;
+}
 
 static int make_copy(int fd, off_t offset, size_t size, const char *path)
 {
