@@ -25,6 +25,7 @@
 #   SW_FAST      0 = don't answer SOLIDWORKS' window-order questions without the wineserver (tools/swfast.c)
 #   SW_GUARD     0 = a fault or X11 error ends SOLIDWORKS as before (default: only the command, with copies of
 #                unsaved documents in Documents/SOLIDWORKS Recovery; tools/swguard.c, tools/swxerror.c)
+#   SW_PAGES     0 = every process keeps its own copy of the big program files in memory (tools/swpages.c)
 #   SW_STAT      file prefix: count and time SOLIDWORKS' wineserver requests there (tools/perf/swperf.py calls)
 #   SW_FILEDLG   wine = Wine's own Open/Save dialogs instead of KDE's (kdialog)
 #   SW_TASKBAR   wine = no per-document taskbar entries (Wine's own TaskbarList)
@@ -543,5 +544,15 @@ fi
 # An X11 error (a window that is already gone, a picture the driver refuses) made Xlib end SOLIDWORKS on the spot;
 # tools/swxerror.so prints it and lets SOLIDWORKS go on.
 [ -e "$BUILD/swxerror.so" ] && [ "${SW_GUARD:-1}" != 0 ] && [[ "$BUILD" != *[:\ ]* ]] && PRELOAD="$BUILD/swxerror.so${PRELOAD:+:$PRELOAD}"
+# Wine reads most Windows program files into private memory, once for every process: SOLIDWORKS' web panels held a
+# dozen copies of the same 250-330 MB browser files. tools/swpages.so lets the processes share one, through
+# page-aligned copies in ~/.cache/sw-wine/pages (about 2 GB of disk for each edition), and keeps Wine's page tables from filling
+# 370 MB with zeros in each panel. SW_PAGES=0 switches both off.
+PAGES="${XDG_CACHE_HOME:-$HOME/.cache}/sw-wine/pages"
+if [ -e "$BUILD/swpages.so" ] && [ "${SW_PAGES:-1}" != 0 ] && [[ "$BUILD" != *[:\ ]* ]] && mkdir -p "$PAGES"; then
+    # copies of updated or removed programs; one that is still mapped stays usable until its program ends
+    find "$PAGES" -maxdepth 1 -type f -atime +30 -delete 2>/dev/null
+    PRELOAD="$BUILD/swpages.so${PRELOAD:+:$PRELOAD}" FAST+=(--setenv SWPAGES_DIR "$PAGES")
+fi
 [ -n "$PRELOAD" ] && FAST+=(--setenv LD_PRELOAD "$PRELOAD")
 exec bwrap "${USERNS[@]}" --dev-bind / / "${BINDS[@]}" "${FAST[@]}" -- "$@"

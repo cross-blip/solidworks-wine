@@ -226,6 +226,7 @@ The Installation Manager's pages can also be driven from a terminal with `tools/
 | `SW_FILEDLG=wine` | Wine's own Open/Save dialogs instead of KDE's |
 | `SW_TASKBAR=wine` | No per-document taskbar entries |
 | `SW_FAST=0` | Without the speed-ups for SOLIDWORKS' window checks and pictures ([FIXES.md](docs/FIXES.md#speed)) |
+| `SW_PAGES=0` | Without the memory savings: every process keeps its own copy of the big program files ([FIXES.md](docs/FIXES.md#memory)) |
 | `SW_STAT=<prefix>` | Count and time wineserver requests into `<prefix>.<pid>`; read them with `tools/perf/swperf.py calls`. Also read from `~/.config/sw-wine/stat`, for a start from the desktop icon |
 | `SW_GUARD=0` | A fault or X11 error ends SOLIDWORKS as before, instead of only the command ([FIXES.md](docs/FIXES.md#crashes-only-the-command-fails)) |
 | `SW_SYNC=ntsync` | Leave `/dev/ntsync` visible (experimental); takes effect when the prefix's wineserver starts |
@@ -297,7 +298,7 @@ Example: the Wine 11.21 → 11.22 update moved code in `win32u.so`; `patch-win32
 
 ```bash
 bin/sw-wine wineserver -k
-rm -rf "$WINEPREFIX" ~/solidworks-wine/tools/build
+rm -rf "$WINEPREFIX" ~/solidworks-wine/tools/build ~/.cache/sw-wine
 ```
 
 Deactivate a serial licence first. Then delete the Wine-made launchers: the SOLIDWORKS `.desktop` files on your desktop, `~/.local/share/applications/wine/Programs/*SOLIDWORKS*` and `~/.local/share/applications/wine-extension-sld*.desktop`.
