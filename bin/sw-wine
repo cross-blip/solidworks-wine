@@ -458,9 +458,10 @@ find_server
 # this prefix that must not be cut off (SOLIDWORKS itself, an installer or updater) is running.
 # The running server can also be wrong with the same layout as at its start: after a display was unplugged
 # and plugged in again while it ran, Wine kept the old screens (one 3440 x 1440 display), so compare what
-# Wine reports (tools/swmonitors.exe) with the X server too.
+# Wine reports (tools/swmonitors.exe) with the X server too. Not in sw-wine's own nested calls (SW_FOLDER_SYNCING):
+# in a folder called solidworks-wine, swmonitors.exe's path looks like SOLIDWORKS, and the check started itself forever.
 LAYOUT=$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $3}' | sort | tr '\n' ' ')
-if [ -n "$SRV" ] && [ -n "$LAYOUT" ] && [ "${1:-}" = wine ] &&
+if [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -n "$SRV" ] && [ -n "$LAYOUT" ] && [ "${1:-}" = wine ] &&
         printf '%s ' "${@:2}" | grep -qiE 'sldworks|solidworks|\.sld(prt|asm|drw)|SldPart|SldAssem|SldDraw'; then
     STALE=
     [ -e "$WINEPREFIX/.sw-layout" ] && [ "$(cat "$WINEPREFIX/.sw-layout")" != "$LAYOUT" ] && STALE=1
