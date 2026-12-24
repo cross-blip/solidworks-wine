@@ -137,9 +137,9 @@ patch_file() { # script in out: make out once; a script that doesn't fit this Wi
     python3 -I "$TOOLS/$1" "$2" "$3" >&2 && [ -e "$3" ] && return
     rm -f "$3"; : > "$3.nofit"; return 1
 }
-sigs "$WINE_PE"/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32,comctl32_v6}.dll "$TOOLS"/*.py \
+sigs "$WINE_PE"/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32,combase,comctl32_v6}.dll "$TOOLS"/*.py \
     "$BUILD"/*_add.bin "$WINE_UNIX"/{win32u,winex11}.so "$(dirname "$WINE_PE")/i386-windows/wininet.dll" \
-    "$WINEPREFIX"/drive_c/windows/system32/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32}.dll \
+    "$WINEPREFIX"/drive_c/windows/system32/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32,combase}.dll \
     "$WINEPREFIX"/drive_c/windows/winsxs/amd64_microsoft.windows.common-controls_*/comctl32.dll
 
 # ntdll (required) and wininet: functions Dassault's runtime needs that Wine
@@ -235,6 +235,20 @@ if [ -e "$CC6" ]; then
         for f in "$WINEPREFIX"/drive_c/windows/winsxs/amd64_microsoft.windows.common-controls_*/comctl32.dll; do
             [ -e "$f" ] && same "$f" "$CC6" && BINDS+=(--ro-bind "$CC6_FIXED" "$f")
         done
+    fi
+fi
+
+# combase: when an object's last reference went away during a call to it, the call waited for itself to end,
+# holding a lock every other thread needs to hand out an interface: SOLIDWORKS froze while another program
+# drove it (tools/patch-combase.py).
+COM="$WINE_PE/combase.dll"
+if [ -e "$COM" ]; then
+    hash16 "$COM" "$TOOLS/patch-combase.py" "$TOOLS/patch-comctl32.py"
+    COM_FIXED="$BUILD/combase-$H.dll"
+    if patch_file patch-combase.py "$COM" "$COM_FIXED"; then
+        BINDS+=(--ro-bind "$COM_FIXED" "$COM")
+        f="$WINEPREFIX/drive_c/windows/system32/combase.dll"
+        [ -e "$f" ] && same "$f" "$COM" && BINDS+=(--ro-bind "$COM_FIXED" "$f")
     fi
 fi
 
@@ -475,6 +489,23 @@ if [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -n "$SRV" ] && [ -n "$LAYOUT" ] && [ "${
         [ -n "$W_MONS" ] && [ "$W_MONS" != "$X_MONS" ] && STALE=1
     fi
 fi
+# The wineserver opens the DLLs for every program, out of the files it saw when it started: with one left from
+# before an update of these files, SOLIDWORKS got Wine's own, without the fixes. Does it have ours?
+old_files() {
+    local -A want=(); local i t
+    for ((i = 0; i + 2 < ${#BINDS[@]}; i++)); do
+        [ "${BINDS[i]}" = --ro-bind ] && want["$(readlink -f "${BINDS[i + 2]}")"]="${BINDS[i + 1]}"
+    done
+    [ -e "/proc/$SRV/root/usr" ] || return 1       # can't look
+    for t in "${!want[@]}"; do      # the hosts file is written anew at each start: compare what is in them
+        [ "${want[$t]}" -ef "/proc/$SRV/root$t" ] || cmp -s "${want[$t]}" "/proc/$SRV/root$t" || return 0
+    done
+    return 1
+}
+if [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -n "$SRV" ] && [ -z "${STALE:-}" ] && [ "${1:-}" = wine ] &&
+        printf '%s ' "${@:2}" | grep -qiE 'sldworks|solidworks|\.sld(prt|asm|drw)|SldPart|SldAssem|SldDraw' && old_files; then
+    STALE=files
+fi
 if [ -n "${STALE:-}" ]; then
     BUSY=
     for p in $(pgrep -u "$UID" -f '^[A-Za-z]:\\'); do
@@ -482,8 +513,11 @@ if [ -n "${STALE:-}" ]; then
         tr '\0' ' ' < "/proc/$p/cmdline" | grep -qiE '(sldworks|msiexec|setup|SWXDesktopUpdate|sldIM|StartTUI|DSYIns[A-Za-z]*|Uninstall)[^\\]*\.(exe|bat)' &&
             { BUSY=1; break; }
     done
+    [ -n "$BUSY" ] && [ "$STALE" = files ] &&
+        echo "sw-wine: Wine still runs with files from before an update; close SOLIDWORKS and start it again to get the fixes" >&2
     if [ -z "$BUSY" ]; then
-        echo "sw-wine: Wine's screens do not match the displays (one was plugged in or unplugged); restarting it" >&2
+        if [ "$STALE" = files ]; then echo "sw-wine: Wine still runs with files from before an update; restarting it" >&2
+        else echo "sw-wine: Wine's screens do not match the displays (one was plugged in or unplugged); restarting it" >&2; fi
         "$0" wineserver -k
         for _ in $(seq 50); do kill -0 "$SRV" 2>/dev/null || break; sleep 0.2; done
         SRV=

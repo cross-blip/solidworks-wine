@@ -113,8 +113,8 @@ static HRESULT WINAPI keep_thumbnail(HWND hwnd, HBITMAP bitmap, DWORD flags)
     return S_OK;
 }
 
-/* point the module's import of dwmapi!DwmSetIconicThumbnail at keep_thumbnail */
-static BOOL hook_thumbnails(HMODULE module)
+/* point the module's import of dll!function at ours; *real gets what was there */
+static BOOL hook_import(HMODULE module, const char *dll, const char *function, void *ours, void **real)
 {
     BYTE *base = (BYTE *)module;
     IMAGE_NT_HEADERS *nt;
@@ -128,24 +128,66 @@ static BOOL hook_thumbnails(HMODULE module)
     for (d = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress); d->Name; d++)
     {
         IMAGE_THUNK_DATA *name, *func;
-        if (lstrcmpiA((char *)(base + d->Name), "dwmapi.dll") || !d->OriginalFirstThunk) continue;
+        if (lstrcmpiA((char *)(base + d->Name), dll) || !d->OriginalFirstThunk) continue;
         name = (IMAGE_THUNK_DATA *)(base + d->OriginalFirstThunk);
         func = (IMAGE_THUNK_DATA *)(base + d->FirstThunk);
         for (; name->u1.AddressOfData; name++, func++)
         {
             DWORD old;
             if (IMAGE_SNAP_BY_ORDINAL(name->u1.Ordinal) ||
-                lstrcmpA((char *)((IMAGE_IMPORT_BY_NAME *)(base + name->u1.AddressOfData))->Name, "DwmSetIconicThumbnail"))
+                lstrcmpA((char *)((IMAGE_IMPORT_BY_NAME *)(base + name->u1.AddressOfData))->Name, function))
                 continue;
-            if (func->u1.Function == (ULONG_PTR)keep_thumbnail) return TRUE;
+            if (func->u1.Function == (ULONG_PTR)ours) return TRUE;
             if (!VirtualProtect(&func->u1.Function, sizeof(func->u1.Function), PAGE_READWRITE, &old)) return FALSE;
-            real_set_thumbnail = (set_thumbnail_t)func->u1.Function;
-            func->u1.Function = (ULONG_PTR)keep_thumbnail;
+            *real = (void *)func->u1.Function;
+            func->u1.Function = (ULONG_PTR)ours;
             VirtualProtect(&func->u1.Function, sizeof(func->u1.Function), old, &old);
             return TRUE;
         }
     }
     return FALSE;
+}
+
+typedef BOOL (WINAPI *print_window_t)(HWND, HDC, UINT);
+static print_window_t real_print_window;
+
+static BOOL CALLBACK paint_pending(HWND hwnd, LPARAM lp)
+{
+    if (GetWindowThreadProcessId(hwnd, NULL) == GetCurrentThreadId() && IsWindowVisible(hwnd))
+        RedrawWindow(hwnd, NULL, 0, RDW_UPDATENOW | RDW_NOCHILDREN);
+    return TRUE;
+}
+
+/* PrintWindow that can't wait for anybody. SOLIDWORKS takes its taskbar pictures with it, in idle time after
+   a document opens. Wine's makes every window below the one asked for paint itself anew, in turn, also those
+   of other threads, and has no time limit: the task pane holds a browser (Chromium) window, and when its
+   thread was stuck, SOLIDWORKS froze for good. Then it copies what is on the window. Do the same copy, but
+   have only our own windows paint, and only what they still had to. */
+static BOOL WINAPI print_window(HWND hwnd, HDC hdc, UINT flags)
+{
+    RECT r;
+    HDC dc;
+    BOOL ok;
+
+    if (!IsWindowVisible(hwnd) || (flags & ~3u))
+        return real_print_window ? real_print_window(hwnd, hdc, flags) : FALSE;     /* draws no window then */
+    paint_pending(hwnd, 0);
+    EnumChildWindows(hwnd, paint_pending, 0);
+    if (!((flags & PW_CLIENTONLY) ? GetClientRect(hwnd, &r) : GetWindowRect(hwnd, &r))) return FALSE;
+    if (!(dc = (flags & PW_CLIENTONLY) ? GetDC(hwnd) : GetWindowDC(hwnd))) return FALSE;
+    ok = BitBlt(hdc, 0, 0, r.right - r.left, r.bottom - r.top, dc, 0, 0, SRCCOPY);
+    ReleaseDC(hwnd, dc);
+    return ok;
+}
+
+/* the module that makes SOLIDWORKS' taskbar pictures (sldwin7helperu.dll); sldappu.dll prints windows too */
+static BOOL hook_thumbnails(HMODULE module)
+{
+    if (!hook_import(module, "dwmapi.dll", "DwmSetIconicThumbnail", keep_thumbnail, (void **)&real_set_thumbnail)) return FALSE;
+    if (!hook_import(module, "user32.dll", "PrintWindow", print_window, (void **)&real_print_window))
+        note("no PrintWindow import found", 0, 0);
+    hook_import(GetModuleHandleW(L"sldappu.dll"), "user32.dll", "PrintWindow", print_window, (void **)&real_print_window);
+    return TRUE;
 }
 
 /* a picture that is black all over says nothing: show the name instead */
@@ -1106,6 +1148,7 @@ static HRESULT WINAPI factory_CreateInstance(IClassFactory *iface, IUnknown *out
     *ppv = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
     install_mru_hook();   /* SOLIDWORKS creates the taskbar object on its GUI thread */
+    hook_thumbnails(GetModuleHandleW(L"sldwin7helperu.dll"));   /* before its first picture; RegisterTab tries again */
     guard_install();      /* a fault ends the command, not SOLIDWORKS (swguard.c); SW_GUARD=0 leaves it out */
     {
         static LONG once;
