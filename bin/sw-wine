@@ -532,7 +532,8 @@ fi
 [ -e "$BUILD/swxerror.so" ] && [ "${SW_GUARD:-1}" != 0 ] && [[ "$BUILD" != *[:\ ]* ]] && PRELOAD="$BUILD/swxerror.so${PRELOAD:+:$PRELOAD}"
 # Wine reads most Windows program files into private memory, once for every process: SOLIDWORKS' web panels held a
 # dozen copies of the same 250-330 MB browser files. tools/swpages.so lets the processes share one, through
-# page-aligned copies in ~/.cache/sw-wine/pages (1-2 GB of disk). SW_PAGES=0 switches it off.
+# page-aligned copies in ~/.cache/sw-wine/pages (about 2 GB of disk), and keeps Wine's page tables from filling
+# 370 MB with zeros in each panel. SW_PAGES=0 switches both off.
 PAGES="${XDG_CACHE_HOME:-$HOME/.cache}/sw-wine/pages"
 if [ -e "$BUILD/swpages.so" ] && [ "${SW_PAGES:-1}" != 0 ] && [[ "$BUILD" != *[:\ ]* ]] && mkdir -p "$PAGES"; then
     # copies of updated or removed programs; one that is still mapped stays usable until its program ends

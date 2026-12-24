@@ -144,6 +144,24 @@ SOLIDWORKS 2026 SP5.2 on an i7-11375H, NVIDIA RTX 3070, Wine 11.22, through COM 
 
 `SW_STAT=<prefix>` makes SOLIDWORKS write wineserver request counts and times to `<prefix>.<pid>`; `tools/perf/swperf.py calls <file> [seconds]` lists them, the busiest first. Use it to find the next thing worth fixing.
 
+## Memory
+
+Private memory (with swap) of all Wine programs of one SOLIDWORKS, a little over a minute after its start, no document open. Fedora, Wine 11.22, one start each; the 2026 start without `swpages` also had `SW_FAST=0` and `SW_GUARD=0`:
+
+| | without | with `swpages` |
+|---|---|---|
+| Makers R2027x HF0.7 | 9.1 GB | 2.4 GB |
+| SOLIDWORKS 2026 SP5.2 | 6.3 GB | 1.4 GB |
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Every web panel process holds its own 250 MB `libcef.dll` or 330 MB `msedge.dll` | Windows program files keep their sections at 512-byte file positions. Linux maps files from page positions only, so Wine's `map_file_into_view` reads them into private memory, for each process again | `tools/swpages.c` (`tools/build/swpages.so`), preloaded by `sw-wine`, replaces `mmap()`: a section of 256 KB or more is copied once to `~/.cache/sw-wine/pages`, where it starts on a page, and mapped from there. The processes share it and Linux can drop it without swap. About 2 GB of disk for both editions; copies not used for 30 days are deleted at a start. The first start after an install or update writes them |
+| Each browser panel holds another 370 MB of nothing but zeros | Wine keeps a byte for every page of reserved addresses and writes them all when a program reserves them. A browser reserves more than a terabyte | `swpages.so` also replaces `memset()`: a large one with zeros skips the pages that are zeros already |
+
+`SW_PAGES=0` turns both off.
+
+**Leaks.** One round is: new part, sketch, extrude, three rebuilds, save, close, open, rebuild, close. SOLIDWORKS grew by about 0.6 to 0.9 MB in most rounds, plus a jump of 10 to 40 MB every ten to fifteen, in 40 rounds of Makers and 20 of 2026. In 2026 it did the same with `SW_FAST=0 SW_GUARD=0` and no `swpages`, so these fixes don't cause it; whether Wine or SOLIDWORKS does is not known. Idle, it did not grow in a minute. The wineserver did not grow, and its open files did not climb steadily. GDI and USER handles were not measured.
+
 ## How the patched files are made
 
 `sw-wine` never touches the system's Wine. On each start it:
@@ -170,7 +188,7 @@ Tests (Windows programs, built with the prefix's `csc.exe` or MinGW) are in `too
 - `cliphold` holds the clipboard from a second thread with a window of a given class and times `OpenClipboard` from the main thread (the clipboard fix waits for `__wine_clipboard_manager` only);
 - `treetest` checks every answer of `swfast.so` against the wineserver's while windows are created, moved and destroyed by this thread, another thread and another process (`SWFAST_PROC=treetest sw-wine wine treetest.exe 300`);
 - `wictest` checks `swregcache.c`: the same pictures, notes and component lists with and without the remembered registry, also from four threads;
-- `test_swpages.sh` checks `swpages.so`: the mapped bytes, eight processes at once, a changed program file, a damaged copy, a full disk (needs no Wine);
+- `test_swpages.sh` checks `swpages.so`: the mapped bytes, eight processes at once, a changed program file, a damaged copy, a full disk, and `memset()` over random memory (needs no Wine);
 - `test_launcher_cache.sh` checks the wrapper's remembered hashes (needs no Wine);
 - `test_layout_check.sh` checks that the wrapper's screen check at start does not start itself again (needs no Wine);
 - `focusmon` prints the foreground window and each thread's active and focus windows when they change, for keyboard-focus problems such as the WebView2 one above.
