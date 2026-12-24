@@ -193,6 +193,8 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(hwnd, wp);
         if (is("posted") || is("copyfault") || is("com") || is("off")) boom();
         if (is("sent")) SendMessageW(child, WM_APP, 0, 0);
+        if (is("closing") || is("close_kept")) SendMessageW(hwnd, WM_CLOSE, 0, 0);
+        if (is("closing_posted")) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         if (is("nested"))
         {
             PostMessageW(child, WM_APP, 0, 0);
@@ -233,6 +235,7 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (is("dialog")) ok = ok && !copies_during;
         if (is("copyfault")) ok = !parts && asms == 1;
         if (is("disabled")) ok = ok && IsWindowEnabled(hwnd);
+        if (is("closing") || is("closing_posted")) ok = 0;      /* still running, without a window */
         if (is("com")) ok = after_nested;    /* Wine's RPC catches it: the caller gets an error, nothing to log here */
         if (is("throw_nested")) ok = ok && !after_nested;
         if (is("caught") || is("caught_outside")) ok = after_nested && !logs;
@@ -240,7 +243,12 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         fflush(stdout);
         TerminateProcess(GetCurrentProcess(), ok ? 0 : 2);
     }
-    if (msg == WM_CLOSE) return 0;
+    if (msg == WM_CLOSE)
+    {
+        if (is("closing") || is("closing_posted")) ShowWindow(hwnd, SW_HIDE);     /* as MFC does before it closes the documents */
+        if (is("closing") || is("closing_posted") || is("close_kept")) boom();
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -267,8 +275,8 @@ static int program(void)
     if (guard_install() == is("off")) { printf("  not installed\n"); return 61; }
     ShowWindow(frame, SW_SHOW);
     if (is("com")) other = start("client");
-    else if (!is("idle")) SetTimer(frame, 1, 50, NULL);
-    SetTimer(frame, 2, is("dialog") ? 3500 : 1600, NULL);
+    else if (!is("idle")) SetTimer(frame, 1, is("closing") || is("closing_posted") ? 2300 : 50, NULL);     /* once the guard has seen the window */
+    SetTimer(frame, 2, is("dialog") ? 3500 : is("closing") || is("closing_posted") ? 3900 : 1600, NULL);
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
     {
         DWORD code;
@@ -311,7 +319,7 @@ int main(int argc, char **argv)
     /* dies: the program must end (with the copies made first), else it must live */
     static const struct { const char *name; int dies, copies; } cases[] = {
         { "off", 1, 0 }, { "posted" }, { "sent" }, { "nested" }, { "dialog" }, { "throw" }, { "divide" }, { "overflow" },
-        { "paint" }, { "disabled" }, { "caught" }, { "caught_outside" }, { "throw_nested" }, { "again" }, { "com" }, { "copyfault" }, { "idle" }, { "worker" },
+        { "paint" }, { "disabled" }, { "caught" }, { "caught_outside" }, { "throw_nested" }, { "again" }, { "com" }, { "copyfault" }, { "close_kept" }, { "closing", 0, 1 }, { "closing_posted", 0, 1 }, { "idle" }, { "worker" },
         { "corrupt", 1, 1 }, { "storm", 1, 1 } };
     int i, bad = 0;
 
