@@ -489,6 +489,21 @@ if [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -n "$SRV" ] && [ -n "$LAYOUT" ] && [ "${
         [ -n "$W_MONS" ] && [ "$W_MONS" != "$X_MONS" ] && STALE=1
     fi
 fi
+# The wineserver opens the DLLs for every program, out of the files it saw when it started: with one left from
+# before an update of these files, SOLIDWORKS got Wine's own, without the fixes. Does it have ours?
+old_files() {
+    local -A want=(); local i t
+    for ((i = 0; i + 2 < ${#BINDS[@]}; i++)); do
+        [ "${BINDS[i]}" = --ro-bind ] && want["$(readlink -f "${BINDS[i + 2]}")"]="${BINDS[i + 1]}"
+    done
+    [ -e "/proc/$SRV/root/usr" ] || return 1       # can't look
+    for t in "${!want[@]}"; do [ "${want[$t]}" -ef "/proc/$SRV/root$t" ] || return 0; done
+    return 1
+}
+if [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -n "$SRV" ] && [ -z "${STALE:-}" ] && [ "${1:-}" = wine ] &&
+        printf '%s ' "${@:2}" | grep -qiE 'sldworks|solidworks|\.sld(prt|asm|drw)|SldPart|SldAssem|SldDraw' && old_files; then
+    STALE=files
+fi
 if [ -n "${STALE:-}" ]; then
     BUSY=
     for p in $(pgrep -u "$UID" -f '^[A-Za-z]:\\'); do
@@ -496,8 +511,11 @@ if [ -n "${STALE:-}" ]; then
         tr '\0' ' ' < "/proc/$p/cmdline" | grep -qiE '(sldworks|msiexec|setup|SWXDesktopUpdate|sldIM|StartTUI|DSYIns[A-Za-z]*|Uninstall)[^\\]*\.(exe|bat)' &&
             { BUSY=1; break; }
     done
+    [ -n "$BUSY" ] && [ "$STALE" = files ] &&
+        echo "sw-wine: Wine still runs with files from before an update; close SOLIDWORKS and start it again to get the fixes" >&2
     if [ -z "$BUSY" ]; then
-        echo "sw-wine: Wine's screens do not match the displays (one was plugged in or unplugged); restarting it" >&2
+        if [ "$STALE" = files ]; then echo "sw-wine: Wine still runs with files from before an update; restarting it" >&2
+        else echo "sw-wine: Wine's screens do not match the displays (one was plugged in or unplugged); restarting it" >&2; fi
         "$0" wineserver -k
         for _ in $(seq 50); do kill -0 "$SRV" 2>/dev/null || break; sleep 0.2; done
         SRV=
