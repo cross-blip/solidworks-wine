@@ -62,6 +62,8 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w 
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/treetest.exe tests/treetest.c -luser32 &&
     x86_64-w64-mingw32-gcc -O2 -Wall -Wno-array-bounds -Wno-infinite-recursion -s -static -Wl,--no-insert-timestamp -o build/guardtest.exe tests/guardtest.c swguard.c \
         -lole32 -loleaut32 -luuid -luser32 -lgdi32 -lshell32 -ladvapi32 &&
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wno-array-bounds -s -static-libgcc -Wl,--no-insert-timestamp -DDLL -shared -o build/guardpoke.dll tests/guardpoke.c -luser32 &&
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/guardpoke.exe tests/guardpoke.c -luser32 &&
     x86_64-w64-mingw32-gcc -O2 -Wall -Wno-misleading-indentation -s -static -Wl,--no-insert-timestamp -o build/wictest.exe tests/wictest.c swregcache.c \
         -lole32 -loleaut32 -lwindowscodecs -luuid -lgdiplus -lshlwapi'
-ls -l build/swperf.exe build/syncstress.exe build/treetest.exe build/wictest.exe build/guardtest.exe
+ls -l build/swperf.exe build/syncstress.exe build/treetest.exe build/wictest.exe build/guardtest.exe build/guardpoke.exe build/guardpoke.dll
