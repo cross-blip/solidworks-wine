@@ -16,6 +16,7 @@ old() { old_files && echo old || echo current; }
 serve --ro-bind "$D/old" "$D/dll"
 BINDS=(--dev-bind /dev/null /dev/zero --ro-bind "$D/old" "$D/dll"); is "same files" "$(old)" current
 BINDS=(--ro-bind "$D/old" "$D/link"); is "through a link" "$(old)" current
+cp "$D/old" "$D/again"; BINDS=(--ro-bind "$D/again" "$D/dll"); is "written anew, same content" "$(old)" current
 BINDS=(--ro-bind "$D/new" "$D/dll"); is "file changed" "$(old)" old
 BINDS=(--ro-bind "$D/old" "$D/dll" --ro-bind "$D/new" "$D/dll2"); is "file added" "$(old)" old
 BINDS=(--ro-bind "$D/new" "$D/dll" --ro-bind "$D/old" "$D/dll"); is "the last one counts" "$(old)" current

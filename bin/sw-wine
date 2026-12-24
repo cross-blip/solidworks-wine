@@ -497,7 +497,9 @@ old_files() {
         [ "${BINDS[i]}" = --ro-bind ] && want["$(readlink -f "${BINDS[i + 2]}")"]="${BINDS[i + 1]}"
     done
     [ -e "/proc/$SRV/root/usr" ] || return 1       # can't look
-    for t in "${!want[@]}"; do [ "${want[$t]}" -ef "/proc/$SRV/root$t" ] || return 0; done
+    for t in "${!want[@]}"; do      # the hosts file is written anew at each start: compare what is in them
+        [ "${want[$t]}" -ef "/proc/$SRV/root$t" ] || cmp -s "${want[$t]}" "/proc/$SRV/root$t" || return 0
+    done
     return 1
 }
 if [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -n "$SRV" ] && [ -z "${STALE:-}" ] && [ "${1:-}" = wine ] &&
