@@ -29,8 +29,13 @@ import re, struct, sys
 
 # set_window_pos handler: mov PF(%r12),%edi; movzwl 0xe(%r15),%r15d; mov PARENT(%r12),%rax;
 # and $~7,%edi; and $7,%r15d; or %r15d,%edi; mov %rax,%r13; [mov %edi,SLOT(%rbp)]; test %rax,%rax
-SITE = re.compile(rb'\x41\x8b\xbc\x24(....)\x45\x0f\xb7\x7f\x0e\x49\x8b\x44\x24(.)\x83\xe7\xf8\x41\x83\xe7\x07'
+SITE_OLD = re.compile(rb'\x41\x8b\xbc\x24(....)\x45\x0f\xb7\x7f\x0e\x49\x8b\x44\x24(.)\x83\xe7\xf8\x41\x83\xe7\x07'
                   rb'\x44\x09\xff\x49\x89\xc5(\x89\xbd....)\x48\x85\xc0', re.S)
+# Wine 11.23: SET_WINPOS_LAYERED_WINDOW is gone, so the client-flag mask is 3 not 7, and the compiler
+# reordered it: mov PF(%r12),%edi; movzwl 0xe(%r13),%r13d; mov PARENT(%r12),%r9; and $~3,%edi; and $3,%r13d;
+# mov %r9,%rax; [or %r13d,%edi; test %r9,%r9]; je   (no store here: the bracketed pair is what gets replaced)
+SITE_NEW = re.compile(rb'\x41\x8b\xbc\x24(....)\x45\x0f\xb7\x6d\x0e\x4d\x8b\x4c\x24(.)\x83\xe7\xfc\x41\x83\xe5\x03'
+                      rb'\x4c\x89\xc8(\x44\x09\xef\x4d\x85\xc9)\x0f\x84', re.S)
 # get_top_window_owner(): mov TOP(%rdi),%rax; test; je; mov THREAD(%rax),%rax; test; je; mov PROCESS(%rax),%rax; ret
 OWNER = re.compile(rb'\x48\x8b\x47.\x48\x85\xc0\x74\x13\x48\x8b\x80(....)\x48\x85\xc0\x74\x07\x48\x8b\x80(....)\xc3', re.S)
 
@@ -56,7 +61,8 @@ def main(src, dst):
     d = bytearray(open(src, 'rb').read())
     if d[:4] != b'\x7fELF' or d[4] != 2:
         return 'not a 64-bit ELF file'
-    sites, owners = list(SITE.finditer(d)), list(OWNER.finditer(d))
+    sites = list(SITE_OLD.finditer(d)) + list(SITE_NEW.finditer(d))   # builds match exactly one of the two
+    owners = list(OWNER.finditer(d))
     if len(sites) != 1:
         return 'set_window_pos paint-flags site not found (%d matches)' % len(sites)
     if len({(o.group(1), o.group(2)) for o in owners}) != 1:
@@ -65,7 +71,11 @@ def main(src, dst):
     parent_off = m.group(2)[0]
     thread_off = struct.unpack('<I', owners[0].group(1))[0]
     process_off = struct.unpack('<I', owners[0].group(2))[0]
-    store = m.group(3)                                   # mov %edi,SLOT(%rbp)
+    # old build: the replaced 6 bytes are the store `mov %edi,SLOT(%rbp)`, edi is already or'd;
+    # 11.23: they are `or %r13d,%edi; test %r9,%r9`, so the stub redoes the or first and the test last
+    # (the je after the call site still needs ZF from the parent test). rax already holds the parent in both.
+    new = m.re is SITE_NEW
+    pre, store = (b'\x44\x09\xef', b'\x4d\x85\xc9') if new else (b'', m.group(3))
     seg = exec_segment(d)
     if not seg:
         return 'unexpected program headers'
@@ -74,7 +84,7 @@ def main(src, dst):
     if any(d[off + fsz:limit]):
         return 'no free space after the executable segment'
 
-    st = bytearray()
+    st = bytearray(pre)                                        # 11.23 only: or %r13d,%edi
     def je(label_pos_holder):
         st.extend(b'\x74\x00')
         label_pos_holder.append(len(st) - 1)
@@ -97,7 +107,7 @@ def main(src, dst):
     done = len(st)
     st += b'\x5a\x59'                                          # pop %rdx; pop %rcx
     stored = len(st)
-    st += store + b'\xc3'                                      # mov %edi,SLOT(%rbp); ret
+    st += store + b'\xc3'                                      # the replaced instruction(s); ret
     for pos in to_done:
         st[pos] = done - (pos + 1)
     for pos in to_store:
