@@ -227,6 +227,7 @@ The Installation Manager's pages can also be driven from a terminal with `tools/
 | `SW_TASKBAR=wine` | No per-document taskbar entries |
 | `SW_FAST=0` | Without the speed-ups for SOLIDWORKS' window checks and pictures ([FIXES.md](docs/FIXES.md#speed)) |
 | `SW_STAT=<prefix>` | Count and time wineserver requests into `<prefix>.<pid>`; read them with `tools/perf/swperf.py calls`. Also read from `~/.config/sw-wine/stat`, for a start from the desktop icon |
+| `SW_GUARD=0` | A fault or X11 error ends SOLIDWORKS as before, instead of only the command ([FIXES.md](docs/FIXES.md#crashes-only-the-command-fails)) |
 | `SW_SYNC=ntsync` | Leave `/dev/ntsync` visible (experimental); takes effect when the prefix's wineserver starts |
 | `SW_WINE_PE` | Wine's `x86_64-windows` folder, if not found automatically |
 | `SW_WV2_EXTRA` | Extra WebView2 arguments, e.g. `--remote-debugging-port=9222` for `tools/sim-cdp.py` |

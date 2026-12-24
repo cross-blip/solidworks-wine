@@ -23,6 +23,8 @@
 #   SW_SYNC      ntsync = use the kernel's NT synchronisation driver (/dev/ntsync, Linux 6.14+): much faster
 #                locks and events; server = through the wineserver (default). Also ~/.config/sw-wine/sync
 #   SW_FAST      0 = don't answer SOLIDWORKS' window-order questions without the wineserver (tools/swfast.c)
+#   SW_GUARD     0 = a fault or X11 error ends SOLIDWORKS as before (default: only the command, with copies of
+#                unsaved documents in Documents/SOLIDWORKS Recovery; tools/swguard.c, tools/swxerror.c)
 #   SW_STAT      file prefix: count and time SOLIDWORKS' wineserver requests there (tools/perf/swperf.py calls)
 #   SW_FILEDLG   wine = Wine's own Open/Save dialogs instead of KDE's (kdialog)
 #   SW_TASKBAR   wine = no per-document taskbar entries (Wine's own TaskbarList)
@@ -514,13 +516,17 @@ fi
 # After every message SOLIDWORKS walks its ~550 child windows to refresh the toolbars; each step was a wineserver
 # request, about 11 ms after every click or API call. tools/swfast.so, preloaded, answers them inside SOLIDWORKS.
 # It needs this Wine's request numbers; without them (or without the file) nothing changes.
-FAST=()
+FAST=() PRELOAD="${LD_PRELOAD:-}"
 [ -n "${SW_STAT:-}" ] || { [ -e "$HOME/.config/sw-wine/stat" ] && read -r SW_STAT < "$HOME/.config/sw-wine/stat"; }
 if [ -e "$BUILD/swfast.so" ] && [ -n "$WSRV" ] && [[ "$BUILD" != *[:\ ]* ]]; then
     hash16 "$WSRV" "$TOOLS/server-requests.py"
     REQS="$BUILD/requests-$H"
     [ -e "$REQS" ] || { python3 -I "$TOOLS/server-requests.py" "$WSRV" > "$REQS.$$" && mv "$REQS.$$" "$REQS"; } || { rm -f "$REQS.$$"; : > "$REQS"; }
-    [ -s "$REQS" ] && FAST=(--setenv LD_PRELOAD "$BUILD/swfast.so${LD_PRELOAD:+:$LD_PRELOAD}" --setenv SWFAST_REQ "$(cat "$REQS")"
+    [ -s "$REQS" ] && PRELOAD="$BUILD/swfast.so${PRELOAD:+:$PRELOAD}" && FAST=(--setenv SWFAST_REQ "$(cat "$REQS")"
         --setenv SWFAST "${SW_FAST:-1}" ${SW_STAT:+--setenv SWFAST_STAT "$SW_STAT"})
 fi
+# An X11 error (a window that is already gone, a picture the driver refuses) made Xlib end SOLIDWORKS on the spot;
+# tools/swxerror.so prints it and lets SOLIDWORKS go on.
+[ -e "$BUILD/swxerror.so" ] && [ "${SW_GUARD:-1}" != 0 ] && [[ "$BUILD" != *[:\ ]* ]] && PRELOAD="$BUILD/swxerror.so${PRELOAD:+:$PRELOAD}"
+[ -n "$PRELOAD" ] && FAST+=(--setenv LD_PRELOAD "$PRELOAD")
 exec bwrap "${USERNS[@]}" --dev-bind / / "${BINDS[@]}" "${FAST[@]}" -- "$@"

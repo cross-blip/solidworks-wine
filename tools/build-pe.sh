@@ -39,7 +39,7 @@ EXPORTS
 EOF
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
     x86_64-w64-mingw32-gcc -O2 -Wall -shared -s -static-libgcc -Wl,--no-insert-timestamp -o build/swtaskbar.dll \
-        swtaskbar.c swregcache.c build/swtaskbar.def -lole32 -luuid -luser32 -lgdi32 -lshell32 -ladvapi32
+        swtaskbar.c swregcache.c swguard.c build/swtaskbar.def -lole32 -loleaut32 -luuid -luser32 -lgdi32 -lshell32 -ladvapi32
 ls -l build/swtaskbar.dll
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
     x86_64-w64-mingw32-gcc -O2 -Wall -s -municode -mwindows -static-libgcc -Wl,--no-insert-timestamp -o build/swopenfolder.exe \
@@ -54,12 +54,14 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w 
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/autoattach.exe \
         autoattach.c
 ls -l build/autoattach.exe
-# Benchmark, stress test (tools/perf) and the tests of swfast.so and swregcache.c: the same .exe files also run on Windows
+# Benchmark, stress test (tools/perf) and the tests of swfast.so, swregcache.c and swguard.c: the same .exe files also run on Windows
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" sh -c '
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/swperf.exe perf/swperf.c \
         -lole32 -loleaut32 -luuid -lgdi32 -luser32 -ladvapi32 -lopengl32 &&
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/syncstress.exe perf/syncstress.c &&
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/treetest.exe tests/treetest.c -luser32 &&
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wno-array-bounds -Wno-infinite-recursion -s -static -Wl,--no-insert-timestamp -o build/guardtest.exe tests/guardtest.c swguard.c \
+        -lole32 -loleaut32 -luuid -luser32 -lgdi32 -lshell32 -ladvapi32 &&
     x86_64-w64-mingw32-gcc -O2 -Wall -Wno-misleading-indentation -s -static -Wl,--no-insert-timestamp -o build/wictest.exe tests/wictest.c swregcache.c \
         -lole32 -loleaut32 -lwindowscodecs -luuid -lgdiplus -lshlwapi'
-ls -l build/swperf.exe build/syncstress.exe build/treetest.exe build/wictest.exe
+ls -l build/swperf.exe build/syncstress.exe build/treetest.exe build/wictest.exe build/guardtest.exe

@@ -101,6 +101,21 @@ These came up installing SOLIDWORKS Standard 2026 SP5.2 with the SOLIDWORKS Inst
 | eDrawings' window stays black | WPF draws through Direct3D 9, here DXVK | `HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1` (`install/wpf-fixes.sh`): WPF draws in software |
 | During the install, `swboengine.exe` (Task Scheduler) shows "…\swScheduler\lang\english directory could not be found" and "Failed to load swBoEngineResu.dll" | It is started before its language files are in place | Press OK; the install goes on |
 
+## Crashes: only the command fails
+
+SOLIDWORKS' own logs say nothing about how a session died. `journalctl` has the X11 errors (`X Error of failed request`) and graphics-chip hangs (`GPU HANG … in SLDWORKS.exe`).
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| SOLIDWORKS vanishes, with `X Error of failed request` in the output (BadWindow from `X_UnmapWindow`, BadMatch from `X_GLXMakeContextCurrent` or `X_CopyArea`) | Wine passes X11 errors it doesn't expect to Xlib's default handler, which calls `exit()`. What failed is usually one redraw of a window that is already gone | `tools/swxerror.c` (`tools/build/swxerror.so`), preloaded by `sw-wine`, gives Wine's X11 driver a handler that prints the error (`sw-wine: X error survived: …`) and goes on. `tools/tests/test_xerror.sh`. Checked with Wine 11.23 by destroying a program's window from outside: it ended before, it lives now |
+| A click, key or timer that hits an access violation, an uncaught C++ exception, a division by zero or a stack overflow ends SOLIDWORKS | Nobody catches it | `tools/swguard.c`, linked into `swtaskbar.dll`, puts an exception handler around every message Wine hands to SOLIDWORKS. The command ends, the next message is handled as usual. Then documents with unsaved changes are copied to `Documents\SOLIDWORKS Recovery\<time>\` through SOLIDWORKS' API and a small window says so. `faults.txt` there has the module, offset and stack of each fault: the start for a real fix. Costs about 20 ns per message |
+| The same in idle work or a background thread | There is no command to end | The copies are made first. Then the main thread goes on in a plain message loop (saving works, toolbars and shortcuts may not), or the background thread ends alone |
+| A stack overflow ended the program before any handler ran | Wine commits the main thread's whole stack and keeps the guard page at its very end, where 3 KB are left | `swguard` moves the guard page 64 KB up |
+
+Not covered: freezes, graphics-chip hangs, a lost X server, power loss (SOLIDWORKS' auto-recover is the answer to those), heap corruption and `__fastfail` (copies are attempted, then it ends), and faults that come faster than 25 in 10 seconds. After a contained fault SOLIDWORKS' memory may be damaged in ways nobody can see: check the model before saving over the file, and restart.
+
+`tools/tests/guardtest.c` runs 20 cases in a stand-in program with a fake SOLIDWORKS API (run it in a scratch prefix, it registers a class). `SW_GUARD=0` turns both parts off.
+
 ## Speed
 
 Measured with `tools/perf/swperf.py` and `swfast`'s counters. Compare before and after with the same machine, power setting and SOLIDWORKS window, on screen (minimised, everything looks fast), and make sure no wineserver runs with `WINEDEBUG` set: it keeps the setting of whatever started it.

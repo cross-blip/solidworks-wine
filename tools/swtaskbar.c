@@ -55,6 +55,7 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <dwmapi.h>
+#include "swguard.h"
 #include "swregcache.h"
 
 static const WCHAR prop_frame[] = L"swtaskbar.frame", prop_proc[] = L"swtaskbar.proc";
@@ -1105,6 +1106,7 @@ static HRESULT WINAPI factory_CreateInstance(IClassFactory *iface, IUnknown *out
     *ppv = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
     install_mru_hook();   /* SOLIDWORKS creates the taskbar object on its GUI thread */
+    guard_install();      /* a fault ends the command, not SOLIDWORKS (swguard.c); SW_GUARD=0 leaves it out */
     {
         static LONG once;
         char fast[4];
