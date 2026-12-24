@@ -18,11 +18,14 @@
  * Wine keeps a byte for every page of reserved addresses, and writes them all when a program reserves (its
  * set_page_vprot). A browser reserves over a terabyte that it hardly uses, which made a table of 365 MB of
  * zeros in each panel. New memory is zeros already, and reading it takes none: the memset() here looks first.
+ * For Wine's ntdll.so only: looking costs time, and graphics memory is very slow to read.
  *
  * Test: tools/tests/test_swpages.sh. */
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,13 +43,23 @@
 /* libc's own memset, by a name that is not replaced here (and in a way that gcc doesn't turn back into memset) */
 void *libc_memset(void *dst, int c, size_t n, size_t room) __asm__("__memset_chk");
 
+static int from_ntdll(void *code)
+{
+    struct dl_find_object found;
+    const char *name;
+
+    if (_dl_find_object(code, &found) || !(name = found.dlfo_link_map->l_name)) return 0;      /* takes no lock */
+    name = strrchr(name, '/');
+    return name && !strcmp(name, "/ntdll.so");
+}
+
 __attribute__((visibility("default")))
 void *memset(void *dst, int c, size_t n)
 {
     static const char zeros[PAGE];
     char *p = dst, *end = p + n;
 
-    if ((unsigned char)c || n < BIG_ZEROS) return libc_memset(dst, c, n, -1);
+    if ((unsigned char)c || n < BIG_ZEROS || !from_ntdll(__builtin_return_address(0))) return libc_memset(dst, c, n, -1);
     while (p < end)
     {
         size_t part = PAGE - ((uintptr_t)p & (PAGE - 1));

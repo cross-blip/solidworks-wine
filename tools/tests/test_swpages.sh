@@ -59,7 +59,7 @@ cat > "$T/zero.c" <<'C'
 #include <string.h>
 #include <sys/mman.h>
 static long rss(void) { long a, b; FILE *f = fopen("/proc/self/statm", "r"); if (fscanf(f, "%ld %ld", &a, &b) != 2) exit(9); fclose(f); return b * 4096; }
-int main(void)
+int run(void)
 {
     size_t size = 64 << 20, i, k, n, off; char *p, *q; long before; void *(*volatile set)(void *, int, size_t) = memset;
     p = mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); madvise(p, size, MADV_NOHUGEPAGE);
@@ -75,7 +75,10 @@ int main(void)
     puts("same"); return 0;
 }
 C
-gcc -O1 -fno-builtin -o "$T/zero" "$T/zero.c"
-is "memset, plain" "$("$T/zero" | tr '\n' ' ')" "memory same "
-is "memset, swpages" "$(LD_PRELOAD="$T/swpages.so" "$T/zero" | tr '\n' ' ')" "no memory same "
+gcc -O1 -fno-builtin -shared -fPIC -o "$T/ntdll.so" "$T/zero.c"; cp "$T/ntdll.so" "$T/other.so"      # it looks who asks
+printf '#include <dlfcn.h>\nint main(int c, char **v) { return ((int (*)(void))dlsym(dlopen(v[1], RTLD_NOW), "run"))(); }\n' > "$T/m.c"
+gcc -o "$T/zero" "$T/m.c"
+is "memset, plain" "$("$T/zero" "$T/ntdll.so" | tr '\n' ' ')" "memory same "
+is "memset, swpages" "$(LD_PRELOAD="$T/swpages.so" "$T/zero" "$T/ntdll.so" | tr '\n' ' ')" "no memory same "
+is "memset, another library" "$(LD_PRELOAD="$T/swpages.so" "$T/zero" "$T/other.so" | tr '\n' ' ')" "memory same "
 echo ok

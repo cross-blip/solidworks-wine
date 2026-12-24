@@ -156,9 +156,11 @@ Private memory (with swap) of all Wine programs of one SOLIDWORKS, a little over
 | Symptom | Cause | Fix |
 |---|---|---|
 | Every web panel process holds its own 250 MB `libcef.dll` or 330 MB `msedge.dll` | Windows program files keep their sections at 512-byte file positions. Linux maps files from page positions only, so Wine's `map_file_into_view` reads them into private memory, for each process again | `tools/swpages.c` (`tools/build/swpages.so`), preloaded by `sw-wine`, replaces `mmap()`: a section of 256 KB or more is copied once to `~/.cache/sw-wine/pages`, where it starts on a page, and mapped from there. The processes share it and Linux can drop it without swap. It takes about 2 GB of disk for each edition; copies not used for 30 days are deleted at a start. The first start after an install or update writes them |
-| Each browser panel holds another 370 MB of nothing but zeros | Wine keeps a byte for every page of reserved addresses and writes them all when a program reserves them. A browser reserves more than a terabyte | `swpages.so` also replaces `memset()`: a large one with zeros skips the pages that are zeros already |
+| Each browser panel holds another 370 MB of nothing but zeros | Wine keeps a byte for every page of reserved addresses and writes them all when a program reserves them. A browser reserves more than a terabyte | `swpages.so` also replaces `memset()`: a large one with zeros, asked for by Wine's `ntdll.so`, skips the pages that are zeros already |
 
 `SW_PAGES=0` turns both off.
+
+Modelling is as fast with it: a round of new part, rebuilds, save, open and 20 redraws took 5.1 and 5.1 s with it and 5.0 and 5.1 s without (2026, medians of four starts in turn).
 
 **Leaks.** One round is: new part, sketch, extrude, three rebuilds, save, close, open, rebuild, close. SOLIDWORKS grew by about 0.6 to 0.9 MB in most rounds, plus a jump of 10 to 40 MB every ten to fifteen, in 40 rounds of Makers and 20 of 2026. In 2026 it did the same with `SW_FAST=0 SW_GUARD=0` and no `swpages`, so these fixes don't cause it; whether Wine or SOLIDWORKS does is not known. Idle, it did not grow in a minute. The wineserver did not grow, and its open files did not climb steadily. GDI and USER handles were not measured.
 
