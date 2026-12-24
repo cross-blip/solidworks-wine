@@ -162,7 +162,7 @@ Private memory (with swap) of all Wine programs of one SOLIDWORKS, a little over
 
 Modelling is as fast with it: a round of new part, rebuilds, save, open and 20 redraws took 5.1 and 5.1 s with it and 5.0 and 5.1 s without (2026, medians of four starts in turn).
 
-**Leaks.** One round is: new part, sketch, extrude, three rebuilds, save, close, open, rebuild, close. SOLIDWORKS grew by about 0.6 to 0.9 MB in most rounds, plus a jump of 10 to 40 MB every ten to fifteen, in 40 rounds of Makers and 20 of 2026. In 2026 it did the same with `SW_FAST=0 SW_GUARD=0` and no `swpages`, so these fixes don't cause it; whether Wine or SOLIDWORKS does is not known. Idle, it did not grow in a minute. The wineserver did not grow, and its open files did not climb steadily. GDI and USER handles were not measured.
+**Leaks.** One round is: new part, sketch, extrude, three rebuilds, save, close, open, rebuild, close. SOLIDWORKS grew by about 0.6 to 0.9 MB in most rounds, in 40 rounds of Makers (0.7 MB a round in the second half) and 20 of 2026, with a few jumps of 10 to 40 MB. In 2026 it did the same with `SW_FAST=0 SW_GUARD=0` and no `swpages`, so these fixes don't cause it there; Makers was not tried without them, and whether Wine or SOLIDWORKS does it is not known. Twelve SWGEN plate jobs in 2026, each in its own process, added 0.4 MB each. Idle, it did not grow in a minute. The wineserver did not grow, and its open files did not climb steadily. GDI and USER handles were not measured.
 
 ## How the patched files are made
 
