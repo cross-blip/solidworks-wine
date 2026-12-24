@@ -501,7 +501,8 @@ static BOOL copy_document(IDispatch *doc)
     if (lstrlenW(name) > 100) name[100] = 0;
     for (i = 0; i < 100; i++)                                   /* two documents may have the same name */
     {
-        int n = wsprintfW(to, L"%s\\%s", session, name);
+        /* SOLIDWORKS doesn't open two documents of one name: the copy must open beside the original */
+        int n = wsprintfW(to, L"%s\\%s - recovery", session, name);
         if (i) n += wsprintfW(to + n, L" (%d)", i + 1);
         lstrcpyW(to + n, ext[type]);
         if (GetFileAttributesW(to) == INVALID_FILE_ATTRIBUTES) break;
@@ -627,7 +628,10 @@ static void show_toast(const WCHAR *what)
 {
     static const WCHAR cls[] = L"swguardToast";
     WNDCLASSW wc = { 0 };
-    RECT area;
+    RECT area, text = { 0, 0, 440 - 2 * 14 - 2, 0 };
+    HFONT font, old;
+    HDC dc;
+    int height;
     WCHAR saved[MAX_PATH + 120];
 
     if (copies) wsprintfW(saved, L"%d unsaved document%s copied to\n%s\n", copies, copies == 1 ? L" was" : L"s were", session);
@@ -643,8 +647,15 @@ static void show_toast(const WCHAR *what)
     wc.lpszClassName = cls;
     RegisterClassW(&wc);
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    dc = GetDC(NULL);
+    font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    old = SelectObject(dc, font);
+    DrawTextW(dc, toast_text, -1, &text, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+    DeleteObject(SelectObject(dc, old));
+    ReleaseDC(NULL, dc);
+    height = text.bottom + 2 * 12 + 2;
     toast = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, cls, L"SOLIDWORKS: a command failed", WS_POPUP | WS_BORDER,
-                            area.right - 460, area.bottom - 230, 440, 210, NULL, NULL, wc.hInstance, NULL);
+                            area.right - 460, area.bottom - 20 - height, 440, height, NULL, NULL, wc.hInstance, NULL);
     if (toast) ShowWindow(toast, SW_SHOWNOACTIVATE);
 }
 

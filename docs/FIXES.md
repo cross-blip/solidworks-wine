@@ -114,7 +114,7 @@ SOLIDWORKS' own logs say nothing about how a session died. `journalctl` has the 
 
 Not covered: freezes, graphics-chip hangs, a lost X server, power loss (SOLIDWORKS' auto-recover is the answer to those), heap corruption and `__fastfail` (copies are attempted, then it ends), and faults that come faster than 25 in 10 seconds. After a contained fault SOLIDWORKS' memory may be damaged in ways nobody can see: check the model before saving over the file, and restart.
 
-`tools/tests/guardtest.c` runs 20 cases in a stand-in program with a fake SOLIDWORKS API (run it in a scratch prefix, it registers a class). `SW_GUARD=0` turns both parts off.
+`tools/tests/guardtest.c` runs 20 cases in a stand-in program with a fake SOLIDWORKS API (run it in a scratch prefix, it registers a class). `tools/tests/guardpoke.c` makes a command fault in the running SOLIDWORKS itself (save your documents first). `SW_GUARD=0` turns both parts off.
 
 ## Speed
 

@@ -227,7 +227,7 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == WM_TIMER && wp == 2)
     {
-        int parts = count_files("*.SLDPRT"), asms = count_files("*.SLDASM"), logs = count_files("faults.txt"), ok;
+        int parts = count_files("bolt - recovery.SLDPRT"), asms = count_files("Assem1 - recovery.SLDASM"), logs = count_files("faults.txt"), ok;
         ok = parts == 1 && asms == 1 && logs == 1 && saves == 2 && !clean;
         if (is("nested")) ok = ok && after_nested;
         if (is("dialog")) ok = ok && !copies_during;
