@@ -394,6 +394,14 @@ if [ "${1:-}" = wine ] && [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -e "$BUILD/swopen
             'HKLM\Software\Classes\folder\shell\open\ddeexec' /f >/dev/null 2>&1
     fi
 fi
+# SOLIDWORKS' built-in browser (swCefSubProc.exe): its graphics process needs composition swap chains that DXVK
+# lacks, and died three times at every start. With it dead the browser could stop answering, and SOLIDWORKS waits
+# for it. Without dcomp.dll Chromium doesn't try.
+if [ "${1:-}" = wine ] && [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -e "$WINEPREFIX/user.reg" ] &&
+        ! grep -A3 -F '[Software\\Wine\\AppDefaults\\swCefSubProc.exe\\DllOverrides]' "$WINEPREFIX/user.reg" | grep -q '"dcomp"='; then
+    SW_FOLDER_SYNCING=1 SW_WV2_SYNCING=1 SW_FILEDLG_SYNCING=1 SW_PLACES_SYNCING=1 SW_NV_REG=1 "$0" wine reg add \
+        'HKCU\Software\Wine\AppDefaults\swCefSubProc.exe\DllOverrides' /v dcomp /d '' /f >/dev/null 2>&1
+fi
 # WebView2 browser arguments (WV2_ARGS above). This runtime takes the
 # AdditionalBrowserArguments policy only from HKLM with the value name "*".
 if [ "${1:-}" = wine ] && [ -z "${SW_WV2_SYNCING:-}" ] && [ -e "$WINEPREFIX/system.reg" ] &&
