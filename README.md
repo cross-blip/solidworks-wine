@@ -226,6 +226,7 @@ The Installation Manager's pages can also be driven from a terminal with `tools/
 | `SW_FILEDLG=wine` | Wine's own Open/Save dialogs instead of KDE's |
 | `SW_TASKBAR=wine` | No per-document taskbar entries |
 | `SW_FAST=0` | Without the speed-ups for SOLIDWORKS' window checks and pictures ([FIXES.md](docs/FIXES.md#speed)) |
+| `SW_PAGES=0` | Every process keeps its own copy of the big program files in memory ([FIXES.md](docs/FIXES.md#memory)) |
 | `SW_STAT=<prefix>` | Count and time wineserver requests into `<prefix>.<pid>`; read them with `tools/perf/swperf.py calls`. Also read from `~/.config/sw-wine/stat`, for a start from the desktop icon |
 | `SW_GUARD=0` | A fault or X11 error ends SOLIDWORKS as before, instead of only the command ([FIXES.md](docs/FIXES.md#crashes-only-the-command-fails)) |
 | `SW_SYNC=ntsync` | Leave `/dev/ntsync` visible (experimental); takes effect when the prefix's wineserver starts |

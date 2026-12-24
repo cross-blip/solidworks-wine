@@ -170,6 +170,7 @@ Tests (Windows programs, built with the prefix's `csc.exe` or MinGW) are in `too
 - `cliphold` holds the clipboard from a second thread with a window of a given class and times `OpenClipboard` from the main thread (the clipboard fix waits for `__wine_clipboard_manager` only);
 - `treetest` checks every answer of `swfast.so` against the wineserver's while windows are created, moved and destroyed by this thread, another thread and another process (`SWFAST_PROC=treetest sw-wine wine treetest.exe 300`);
 - `wictest` checks `swregcache.c`: the same pictures, notes and component lists with and without the remembered registry, also from four threads;
+- `test_swpages.sh` checks `swpages.so`: the mapped bytes, eight processes at once, a changed program file, a damaged copy, a full disk (needs no Wine);
 - `test_launcher_cache.sh` checks the wrapper's remembered hashes (needs no Wine);
 - `test_layout_check.sh` checks that the wrapper's screen check at start does not start itself again (needs no Wine);
 - `focusmon` prints the foreground window and each thread's active and focus windows when they change, for keyboard-focus problems such as the WebView2 one above.
