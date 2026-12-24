@@ -101,17 +101,44 @@ These came up installing SOLIDWORKS Standard 2026 SP5.2 with the SOLIDWORKS Inst
 | eDrawings' window stays black | WPF draws through Direct3D 9, here DXVK | `HKCU\Software\Microsoft\Avalon.Graphics\DisableHWAcceleration=1` (`install/wpf-fixes.sh`): WPF draws in software |
 | During the install, `swboengine.exe` (Task Scheduler) shows "…\swScheduler\lang\english directory could not be found" and "Failed to load swBoEngineResu.dll" | It is started before its language files are in place | Press OK; the install goes on |
 
+## Speed
+
+Measured with `tools/perf/swperf.py` and `swfast`'s counters. Compare before and after with the same machine, power setting and SOLIDWORKS window, on screen (minimised, everything looks fast), and make sure no wineserver runs with `WINEDEBUG` set: it keeps the setting of whatever started it.
+
+SOLIDWORKS 2026 SP5.2 on an i7-11375H, NVIDIA RTX 3070, Wine 11.22, through COM from another process. Median of two sessions each, `SW_FAST=0` against the default:
+
+| | off | on |
+|---|---|---|
+| Recent window (R) opens | 0.99 to 1.06 s | 0.34 to 0.36 s |
+| Simplest call | 7.3 ms | 1.1 ms |
+| Rotate, zoom, redraw | 57 ms | 34 ms |
+| Sketch line | 121 ms | 90 ms |
+| Extrude | 872 ms | 728 ms |
+| New part | 605 ms | 522 ms |
+| Open a part | 790 ms | 704 ms |
+| Save | 247 ms | 214 ms |
+| Rebuild | 250 ms | 230 ms |
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Every click, API call or view step costs an extra 11 ms or more | After each message SOLIDWORKS (MFC idle processing) walks its ~550 child windows with `GetTopWindow`/`GetWindow` to refresh the toolbars. Windows reads that from memory shared with the kernel; Wine asks the wineserver for every step, about 1,700 requests of ~7 µs | `tools/swfast.c` (`tools/build/swfast.so`), preloaded by `sw-wine`, replaces `wine_server_call` inside `sldworks.exe`. It fetches the window tree with one request and answers the walk from it. The copy is renewed after 4 ms, after any message, and after any change this process makes to the tree. A walk over 545 windows went from 28 ms to 0.7 ms in `tools/tests/treetest.c`. Request numbers change between Wine versions, so `tools/server-requests.py` reads them out of the installed wineserver; when it can't, nothing is preloaded. `SW_FAST=0` turns it off |
+| Would ntsync help? | `SW_SYNC=ntsync` makes locks and event waits 12 to 19 times faster (10 µs to 0.5 µs) and thread handoffs 2.7 times, but window messages, COM calls, files and OpenGL stay the same | Still off. On Wine 11.22 the November assertion did not come back, but `ngen update /force` for 32-bit .NET failed in 2 of 2 runs with it ("RPC call failed", 0x800706BF) and in 0 of 2 without. (The 64-bit one failed both ways.) Try again on a newer Wine with `tools/perf/syncstress.c` and `ngen` |
+| The Recent window (R) takes 1 second to appear, and 4 to 6 on a busy machine | SOLIDWORKS loads many icons as PNGs with text notes in them. For each picture Wine's `windowscodecs.dll` lists the installed decoders from the registry, and for each note all the metadata readers, dozens of wineserver requests a time | `tools/swregcache.c`, linked into `swtaskbar.dll`, points that DLL's registry imports (in SOLIDWORKS' memory only) at versions that remember the answers. `tools/tests/wictest.c` compares every decoded pixel and note with and without it: a PNG with 5 notes takes 0.31 ms instead of 5.0, a plain one 0.11 instead of 1.7 (test machine). `SW_FAST=0` turns it off too |
+| `sw-wine` itself took 0.18 s per command | It hashed ~14 Wine files on every start, and ran again every patcher that doesn't fit the installed Wine | The hashes are remembered under each file's inode, size and times (`tools/build/.known`), and a patcher that doesn't fit leaves a `.nofit` file. `tools/build.sh` clears those. 185 ms became 61 ms on an i7-11375H |
+
+`SW_STAT=<prefix>` makes SOLIDWORKS write wineserver request counts and times to `<prefix>.<pid>`; `tools/perf/swperf.py calls <file> [seconds]` lists them, the busiest first. Use it to find the next thing worth fixing.
+
 ## How the patched files are made
 
 `sw-wine` never touches the system's Wine. On each start it:
 
-1. hashes the system's `ntdll.dll`, `wininet.dll` (64- and 32-bit), `shell32.dll`, `uxtheme.dll`, `user32.dll`, `dwmapi.dll`, `opengl32.dll`, `comctl32_v6.dll`, `win32u.so`, `winex11.so` and `wineserver`;
+1. hashes (or remembers the hash of) the system's `ntdll.dll`, `wininet.dll` (64- and 32-bit), `shell32.dll`, `uxtheme.dll`, `user32.dll`, `dwmapi.dll`, `opengl32.dll`, `comctl32_v6.dll`, `win32u.so`, `winex11.so` and `wineserver`;
 2. builds a patched copy of each into `tools/build/` the first time a hash is seen;
 3. bind-mounts each copy over the original (and over the prefix's `system32` copy when that is the unpatched file), for the SOLIDWORKS process tree only, through bubblewrap.
 
 A Wine server that is already running keeps the files it saw when it started. After a new patch is added, run `sw-wine wineserver -k` (with SOLIDWORKS closed) so the next start uses it.
 
-After a Wine update, new copies are made automatically. The patchers look for exact byte patterns. If a pattern is missing in a new Wine build, the patcher refuses and writes nothing. The wrapper then goes on without that fix, except for ntdll, where it stops, so check its output.
+After a Wine update, new copies are made automatically. The patchers look for exact byte patterns. If a pattern is missing in a new Wine build, the patcher refuses and writes nothing. The wrapper then goes on without that fix, except for ntdll, where it stops, so check its output. It tries a patcher that didn't fit again only after `tools/build.sh`.
 
 - `tools/build.sh` compiles `ntdll_add.c` and `wininet_setcookieex2.c` as freestanding, position-independent blobs: no imports, `-fPIE`, a flat linker script.
 - `tools/pe-inject.py` adds such a blob to a PE DLL. It puts the blob in a new `.swx` section and rebuilds the export directory. It also fills "slots" in the blob with the distance to DLL exports (`slot_<name>`) or to internal symbols from the DLL's COFF symbol table (`symslot_<name>`). The blob can then call into the DLL without relocations.
@@ -125,4 +152,7 @@ Tests (Windows programs, built with the prefix's `csc.exe` or MinGW) are in `too
 - `placestest` checks the file-dialog places;
 - `seektest` replays the Installation Manager's server check (`InternetSetFilePointer` to 0, then read) and prints the reply; build it with `-lwininet`, as 32-bit to test the i386 copy;
 - `cliphold` holds the clipboard from a second thread with a window of a given class and times `OpenClipboard` from the main thread (the clipboard fix waits for `__wine_clipboard_manager` only);
+- `treetest` checks every answer of `swfast.so` against the wineserver's while windows are created, moved and destroyed by this thread, another thread and another process (`SWFAST_PROC=treetest sw-wine wine treetest.exe 300`);
+- `wictest` checks `swregcache.c`: the same pictures, notes and component lists with and without the remembered registry, also from four threads;
+- `test_launcher_cache.sh` checks the wrapper's remembered hashes (needs no Wine);
 - `focusmon` prints the foreground window and each thread's active and focus windows when they change, for keyboard-focus problems such as the WebView2 one above.
