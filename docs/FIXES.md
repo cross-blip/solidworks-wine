@@ -113,6 +113,7 @@ SOLIDWORKS' own logs say nothing about how a session died. `journalctl` has the 
 | After a fault while closing (Hans: `VBE7.DLL`, releasing the equations), SOLIDWORKS kept running without a window | The guard ended the close halfway, after the window had gone | `swguard` makes the copies as usual and then ends the program. A SOLIDWORKS that was invisible all along is not recognised and stays |
 | A stack overflow ended the program before any handler ran | Wine commits the main thread's whole stack and keeps the guard page at its very end, where 3 KB are left | `swguard` moves the guard page 64 KB up |
 | SOLIDWORKS freezes for good a moment after a part is made or opened (Makers 2027, once in two starts); nothing crashed, so no copies | In idle time SOLIDWORKS takes a picture of its window for the taskbar with `PrintWindow` (`sldwin7helperu.dll`). Wine's makes every window below it repaint, those of other threads too, and waits for each without a time limit. The task pane's browser (Chromium) thread was stuck | `tools/swtaskbar.c` replaces `PrintWindow` in the modules that use it: SOLIDWORKS' own windows paint what they still had to, then the picture is copied from the window. It waits for no other thread. Test: `tools/tests/printtest.c` |
+| SOLIDWORKS freezes for good while another program drives it through COM (SOLIDWORKS 2026, opening a part) | A call was running on an object whose last reference went away meanwhile. Wine's combase then takes the interface off the RPC server and, holding a lock, waits until no call to it runs: also the waiting one. The main thread needed that lock | `tools/patch-combase.py`: an interface that was handed out stays registered until the process ends (one small record per kind of interface). Test: `tools/tests/unregtest.c` |
 
 Not covered: other freezes, graphics-chip hangs, a lost X server, power loss (SOLIDWORKS' auto-recover is the answer to those), heap corruption and `__fastfail` (copies are attempted, then it ends), and faults that come faster than 25 in 10 seconds. After a contained fault SOLIDWORKS' memory may be damaged in ways nobody can see: check the model before saving over the file, and restart.
 
@@ -149,7 +150,7 @@ SOLIDWORKS 2026 SP5.2 on an i7-11375H, NVIDIA RTX 3070, Wine 11.22, through COM 
 
 `sw-wine` never touches the system's Wine. On each start it:
 
-1. hashes (or remembers the hash of) the system's `ntdll.dll`, `wininet.dll` (64- and 32-bit), `shell32.dll`, `uxtheme.dll`, `user32.dll`, `dwmapi.dll`, `opengl32.dll`, `comctl32_v6.dll`, `win32u.so`, `winex11.so` and `wineserver`;
+1. hashes (or remembers the hash of) the system's `ntdll.dll`, `wininet.dll` (64- and 32-bit), `shell32.dll`, `uxtheme.dll`, `user32.dll`, `dwmapi.dll`, `opengl32.dll`, `combase.dll`, `comctl32_v6.dll`, `win32u.so`, `winex11.so` and `wineserver`;
 2. builds a patched copy of each into `tools/build/` the first time a hash is seen;
 3. bind-mounts each copy over the original (and over the prefix's `system32` copy when that is the unpatched file), for the SOLIDWORKS process tree only, through bubblewrap.
 

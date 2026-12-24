@@ -62,7 +62,7 @@ SOLIDWORKS always runs through `bin/sw-wine`. This wrapper starts Wine inside [b
 - hides `/dev/ntsync` (Wine 11's in-process sync asserts under .NET load);
 - runs in the user namespace of the prefix's running wineserver, so programs started by separate `sw-wine` commands can debug and read each other (as on Windows), and restarts a wineserver that kept an old screen layout before it starts SOLIDWORKS;
 - gives Wine's computer name a hosts entry (otherwise SOLIDWORKS hangs at "Loading registry…");
-- swaps in patched private copies of Wine files: `ntdll.dll`, `wininet.dll` (64- and 32-bit), `shell32.dll`, `uxtheme.dll`, `user32.dll`, `kernelbase.dll`, `sechost.dll`, `dwmapi.dll`, `opengl32.dll`, `comctl32_v6.dll`, `win32u.so`, `winex11.so` and `wineserver`;
+- swaps in patched private copies of Wine files: `ntdll.dll`, `wininet.dll` (64- and 32-bit), `shell32.dll`, `uxtheme.dll`, `user32.dll`, `kernelbase.dll`, `sechost.dll`, `dwmapi.dll`, `opengl32.dll`, `combase.dll`, `comctl32_v6.dll`, `win32u.so`, `winex11.so` and `wineserver`;
 - registers `swfiledlg.dll` (KDE's file dialog for Open, Save As and Export), `swtaskbar.dll` (one taskbar entry per document, Recent list, window placement across displays) and `swopenfolder.exe` (folders open in Dolphin, "Show in Folder" works);
 - sets the per-application registry values SOLIDWORKS needs (see [Configuration reference](#configuration-reference)).
 

@@ -136,9 +136,9 @@ patch_file() { # script in out: make out once; a script that doesn't fit this Wi
     python3 -I "$TOOLS/$1" "$2" "$3" >&2 && [ -e "$3" ] && return
     rm -f "$3"; : > "$3.nofit"; return 1
 }
-sigs "$WINE_PE"/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32,comctl32_v6}.dll "$TOOLS"/*.py \
+sigs "$WINE_PE"/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32,combase,comctl32_v6}.dll "$TOOLS"/*.py \
     "$BUILD"/*_add.bin "$WINE_UNIX"/{win32u,winex11}.so "$(dirname "$WINE_PE")/i386-windows/wininet.dll" \
-    "$WINEPREFIX"/drive_c/windows/system32/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32}.dll \
+    "$WINEPREFIX"/drive_c/windows/system32/{ntdll,wininet,shell32,uxtheme,user32,kernelbase,sechost,dwmapi,opengl32,combase}.dll \
     "$WINEPREFIX"/drive_c/windows/winsxs/amd64_microsoft.windows.common-controls_*/comctl32.dll
 
 # ntdll (required) and wininet: functions Dassault's runtime needs that Wine
@@ -234,6 +234,20 @@ if [ -e "$CC6" ]; then
         for f in "$WINEPREFIX"/drive_c/windows/winsxs/amd64_microsoft.windows.common-controls_*/comctl32.dll; do
             [ -e "$f" ] && same "$f" "$CC6" && BINDS+=(--ro-bind "$CC6_FIXED" "$f")
         done
+    fi
+fi
+
+# combase: when an object's last reference went away during a call to it, the call waited for itself to end,
+# holding a lock every other thread needs to hand out an interface: SOLIDWORKS froze while another program
+# drove it (tools/patch-combase.py).
+COM="$WINE_PE/combase.dll"
+if [ -e "$COM" ]; then
+    hash16 "$COM" "$TOOLS/patch-combase.py" "$TOOLS/patch-comctl32.py"
+    COM_FIXED="$BUILD/combase-$H.dll"
+    if patch_file patch-combase.py "$COM" "$COM_FIXED"; then
+        BINDS+=(--ro-bind "$COM_FIXED" "$COM")
+        f="$WINEPREFIX/drive_c/windows/system32/combase.dll"
+        [ -e "$f" ] && same "$f" "$COM" && BINDS+=(--ro-bind "$COM_FIXED" "$f")
     fi
 fi
 
