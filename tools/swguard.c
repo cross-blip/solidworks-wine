@@ -16,6 +16,9 @@
  * documents with unsaved changes go to Documents\SOLIDWORKS Recovery\<time>\ (never over an existing file), and a
  * small window says so and advises a restart when it suits. The log there has the fault's module, offset and stack.
  *
+ * A fault while the program closes, with its window already gone, would leave it running without one: then the program
+ * ends after the copies.
+ *
  * Outside a message (idle work, other threads) there is nothing to return to. The last-chance filter saves the copies
  * first. Then the GUI thread runs a plain message loop on top of the dead one, so that the user can still save and
  * close, and another thread ends alone. Heap corruption and __fastfail still end the program, after the copies.
@@ -90,7 +93,8 @@ __asm__(".text\n"
 static DWORD tls_depth = TLS_OUT_OF_INDEXES;
 static DWORD gui_thread;
 static HWND keeper, toast;      /* our windows on the GUI thread */
-static volatile LONG contained, saving, let_through;
+static volatile LONG contained, saving, let_through, closing;    /* closing: a fault cut the program's exit short */
+static BOOL had_frame;          /* at the last TIMER_FILTER; a program hidden on purpose for longer is not closing */
 static DWORD first_fault, last_fault;
 static WCHAR toast_text[600];
 static LPTOP_LEVEL_EXCEPTION_FILTER next_filter;
@@ -276,6 +280,14 @@ static void arm_stack(void)
         VirtualProtect(guard, 0x1000, PAGE_READWRITE | PAGE_GUARD, &old);
 }
 
+/* is there a window the user sees as the program: with its own caption and maximize button, and no owner? */
+static BOOL CALLBACK not_frame(HWND hwnd, LPARAM lp)
+{
+    return !IsWindowVisible(hwnd) || (GetWindowLongW(hwnd, GWL_STYLE) & (WS_CHILD | WS_OVERLAPPEDWINDOW)) != WS_OVERLAPPEDWINDOW ||
+           GetWindow(hwnd, GW_OWNER);
+}
+static BOOL has_frame(void) { return !EnumThreadWindows(gui_thread, not_frame, 0); }
+
 /* back in the wrapper, on a sound stack */
 static void note_fault(struct guard *g)
 {
@@ -288,6 +300,7 @@ static void note_fault(struct guard *g)
     last_fault = GetTickCount();
     if (!InterlockedExchangeAdd(&contained, 1)) first_fault = last_fault;
     log_fault(&g->f, saving ? L"contained, while saving copies" : L"contained");
+    if (had_frame && g->f.tid == gui_thread && !has_frame()) closing = 1;
     if (!saving && keeper) SetTimer(keeper, TIMER_SAVE, SAVE_DELAY, NULL);
 }
 
@@ -668,7 +681,7 @@ static void save_copies(const WCHAR *what)
     g.msg = NULL; g.last = TRUE; g.faulted = 0; g.f.message = 0; g.f.nframes = 0;
     guard_call(copy_all, NULL, 0, &g);
     if (g.faulted) { copy_failures++; note_fault(&g); }
-    show_toast(what);
+    if (what) show_toast(what);
     InterlockedExchange(&saving, 0);
 }
 
@@ -693,6 +706,12 @@ static LRESULT CALLBACK keeper_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(hwnd, wp);
         if ((ULONG_PTR)TlsGetValue(tls_depth) <= 1) EnumThreadWindows(GetCurrentThreadId(), enable_frame, 0);
         first_fault = GetTickCount();
+        if (closing && !has_frame())
+        {
+            save_copies(NULL);
+            log_line(L"SOLIDWORKS was closing and its window is gone: the program ends");
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
         save_copies(L"A SOLIDWORKS command failed. The command was stopped and SOLIDWORKS kept running.");
         return 0;
     }
@@ -700,6 +719,7 @@ static LRESULT CALLBACK keeper_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(last_chance);
         if (prev != last_chance) next_filter = prev;
+        had_frame = has_frame();
         return 0;
     }
     if (msg == WM_SAVE_NOW)
@@ -794,6 +814,6 @@ int guard_install(void)
         /* the copies on a crash still work */
     }
     next_filter = SetUnhandledExceptionFilter(last_chance);
-    SetTimer(keeper, TIMER_FILTER, 10000, NULL);
+    SetTimer(keeper, TIMER_FILTER, 2000, NULL);
     return orig_dispatch_a != NULL;
 }
