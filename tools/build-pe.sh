@@ -54,6 +54,11 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w 
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/autoattach.exe \
         autoattach.c
 ls -l build/autoattach.exe
+# Repair mouse input in the layered eDrawings 2027 model view.
+podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -municode -static-libgcc -Wl,--no-insert-timestamp \
+        -o build/edrawings-input.exe edrawings-input.c -luser32 -lgdi32
+ls -l build/edrawings-input.exe
 # Benchmark, stress test (tools/perf) and the tests of swfast.so, swregcache.c and swguard.c: the same .exe files also run on Windows
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" sh -c '
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/swperf.exe perf/swperf.c \

@@ -142,8 +142,28 @@ Reported by @cross-blip in [issue #14](https://github.com/ezeren76neptune/solidw
 | Needs a setting | On NVIDIA, sketch edges were hard to see with "Enhanced graphics performance" on. Turn it off (Tools > Options > Performance), or `bin/sw-wine wine reg add 'HKCU\Software\SolidWorks\SOLIDWORKS 2027\Performance' /v 'Use Performance Pipeline 2020' /t REG_DWORD /d 0 /f` |
 | Seen once | Changing the display layout while SOLIDWORKS was running left its main window off-screen |
 
-eDrawings 2027 had three problems there. The reporter fixed them with a helper tied to that Podman launcher; it is not part of this repo:
+eDrawings 2027 had three problems there. The reporter fixed them with a helper tied to that Podman launcher. This repository also includes an optional standalone helper for the mouse input issue:
 
 - **Clicks and middle-button rotation don't reach the 3D view**, though Animate moves the model. A layered WPF window (`HwndWrapper…`) lies over the native view (`EDW_WPF_Win`). Cutting the model area out of the layered window's input region, but not the view toolbar, made both work.
 - **A maximized viewer is cut off at the right and bottom** in a named Wine virtual desktop with display scaling (a 2560 x 1440 desktop in a 1706 x 960 XWayland window). Resizing it to the X11 client area fixed it.
 - **The viewer's own minimize button restores it at once**, also in the virtual desktop. Passing its `EVENT_SYSTEM_MINIMIZESTART` on to KDE as `WM_CHANGE_STATE` (`IconicState`) kept it minimized.
+
+#### eDrawings 2027 mouse input helper
+
+If Animate moves a model but face clicks and middle-button drags do not reach it, build the optional helper with `tools/build-pe.sh`. With MinGW-w64 installed locally, you can also build just the helper from the repository root:
+
+```bash
+mkdir -p tools/build
+x86_64-w64-mingw32-gcc -O2 -Wall -municode -o tools/build/edrawings-input.exe \
+    tools/edrawings-input.c -luser32 -lgdi32
+```
+
+Start exactly one eDrawings instance and run the helper from a second terminal. Use the same `WINEPREFIX` and Wine wrapper for both:
+
+```bash
+bin/sw-wine wine tools/build/edrawings-input.exe
+```
+
+If you start eDrawings in a named Wine virtual desktop, pass that desktop's name as the only argument, for example `bin/sw-wine wine tools/build/edrawings-input.exe eDrawings`. Leave the helper running while using the viewer. It exits when the viewer closes. The helper runs as a Windows executable and does not need a particular Linux launcher or container at runtime.
+
+The helper adjusts the WPF overlay region only where it covers the native graphics view, keeps the view toolbar, and restores the prior region when the model view disappears. It does not manage virtual desktop sizing or the minimize button. The workaround targets the window layout observed in eDrawings 2027.
