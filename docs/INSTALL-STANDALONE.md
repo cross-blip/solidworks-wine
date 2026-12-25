@@ -10,7 +10,7 @@ Tested once, end to end, on Fedora 44 KDE with Wine 11.21:
 | Works | Activation over the Internet; licence agreement; new part, sketch, extrude in a shaded view on the integrated GPU (the "Enhanced graphics performance" change from the main guide was not needed); the API (VBScript, `CreateObject("SldWorks.Application")`); eDrawings opening a part in 3D |
 | Not tested | Network (SolidNetWork) licences, Professional/Premium, Simulation, CAM, PDM, Visualize, Toolbox, deactivating/transferring the licence, the NVIDIA mode with this install |
 
-Everything below comes from that one install. Expect to read logs.
+Everything in the steps below comes from that one install. Expect to read logs. A second one, the 2027 student edition, is under [Compatibility reports](#compatibility-reports).
 
 ## 0. What you need
 
@@ -125,3 +125,25 @@ bin/sw-wine wine 'C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe'
 The **SOLIDWORKS Product Activation** wizard opens before the main window (there is a 30-day grace period if you choose later). Choose to activate now, **Automatically over the Internet**, enter your e-mail address, **Next**. The tested install answered "Activation/Reactivation Succeeded" and listed the products with their expiry date. Then come the licence agreement and the default units and dimension standard for the templates.
 
 Before you replace or wipe the prefix, deactivate the licence in SOLIDWORKS (**Help > Licenses > Deactivate**), as on Windows. Otherwise the activation stays tied to this prefix and the reseller has to reset it.
+
+## Compatibility reports
+
+Installs by other people, as they reported them. Not repeated here.
+
+### SOLIDWORKS Design Standard for Students 2027 SP0.0, Wine 11.23
+
+Reported by @cross-blip in [issue #14](https://github.com/ezeren76neptune/solidworks-wine/issues/14), with this guide and wrapper at revision `e64bd13`.
+
+| | |
+|---|---|
+| System | CachyOS, KDE Plasma on Wayland (XWayland); Wine 11.23 in a rootless Fedora 44 Podman container; a hybrid-graphics laptop with SOLIDWORKS on NVIDIA and eDrawings 2027 (35.0.0.5048) on Intel/Mesa |
+| Installed from | The official student media, with a valid student licence |
+| Works | Opening, rotating and saving a part; a sketch and an extrude; opening a file through KDE's file picker; both programs on the laptop panel with the external display off; minimizing and restoring (eDrawings with the reporter's own helper, below). In a separate copy of the setup: STEP export, an assembly, opening a drawing and exporting it to PDF |
+| Needs a setting | On NVIDIA, sketch edges were hard to see with "Enhanced graphics performance" on. Turn it off (Tools > Options > Performance), or `bin/sw-wine wine reg add 'HKCU\Software\SolidWorks\SOLIDWORKS 2027\Performance' /v 'Use Performance Pipeline 2020' /t REG_DWORD /d 0 /f` |
+| Seen once | Changing the display layout while SOLIDWORKS was running left its main window off-screen |
+
+eDrawings 2027 had three problems there. The reporter fixed them with a helper tied to that Podman launcher; it is not part of this repo:
+
+- **Clicks and middle-button rotation don't reach the 3D view**, though Animate moves the model. A layered WPF window (`HwndWrapper…`) lies over the native view (`EDW_WPF_Win`). Cutting the model area out of the layered window's input region, but not the view toolbar, made both work.
+- **A maximized viewer is cut off at the right and bottom** in a named Wine virtual desktop with display scaling (a 2560 x 1440 desktop in a 1706 x 960 XWayland window). Resizing it to the X11 client area fixed it.
+- **The viewer's own minimize button restores it at once**, also in the virtual desktop. Passing its `EVENT_SYSTEM_MINIMIZESTART` on to KDE as `WM_CHANGE_STATE` (`IconicState`) kept it minimized.
