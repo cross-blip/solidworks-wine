@@ -318,6 +318,14 @@ elif [ "${1:-}" = wine ] && [ -z "${SW_NV_REG:-}" ] && sw_emulate_modeset; then
     SW_FOLDER_SYNCING=1 SW_NV_REG=1 SW_PLACES_SYNCING=1 SW_FILEDLG_SYNCING=1 "$0" wine reg delete \
         'HKCU\Software\Wine\AppDefaults\sldworks.exe\X11 Driver' /v EmulateModeset /f >/dev/null 2>&1
 fi
+# SOLIDWORKS draws picture exports and file previews into 24-bit bitmaps, which Wine copied as if they were
+# 32-bit: slanted, striped copies (tools/patch-win32u-dib24.py). Not on top of patch-win32u-memdc.py, which
+# changes the same place.
+if [ -n "$W32U_BIND" ] && [ "$W32U_BIND" != "${W32U_NV:-}" ]; then
+    hash16 "$W32U_BIND" "$TOOLS/patch-win32u-dib24.py"
+    W32U_DIB="$BUILD/win32u-dib24-$H.so"
+    patch_file patch-win32u-dib24.py "$W32U_BIND" "$W32U_DIB" && W32U_BIND="$W32U_DIB"
+fi
 [ -n "$W32U_BIND" ] && BINDS+=(--ro-bind "$W32U_BIND" "$W32U")
 
 # wineserver: the sign-in page is drawn by msedgewebview2.exe into a child of the
