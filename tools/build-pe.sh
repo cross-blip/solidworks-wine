@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build the Windows-side helpers (build/swplaces.dll, build/swfiledlg.dll, build/swtaskbar.dll, build/swopenfolder.exe, build/autoattach.exe) with MinGW in a Fedora container,
+# Build the Windows-side helpers (build/swplaces.dll, build/swfiledlg.dll, build/swtaskbar.dll, build/swopenfolder.exe, build/autoattach.exe, build/glu32.dll) with MinGW in a Fedora container,
 # so nothing has to be installed on the host. The image is built once and reused.
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
-IMAGE=localhost/sw-mingw:44
+IMAGE=localhost/sw-mingw:44-cxx
 if ! podman image exists "$IMAGE"; then
-    printf 'FROM registry.fedoraproject.org/fedora:44\nRUN dnf -y -q install mingw64-gcc && dnf clean all\n' |
+    printf 'FROM registry.fedoraproject.org/fedora:44\nRUN dnf -y -q install mingw64-gcc-c++ && dnf clean all\n' |
         podman build -q -t "$IMAGE" -f - . >/dev/null
 fi
 cat > build/swplaces.def <<'EOF'
@@ -54,6 +54,26 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w 
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/autoattach.exe \
         autoattach.c
 ls -l build/autoattach.exe
+# glu32.dll: Wine's has no NURBS curves and ends the program when one is drawn, as SOLIDWORKS' spline tool does.
+# This is Mesa's GLU, the same SGI code Wine took the rest of its glu32 from (docs/FIXES.md)
+GLU=glu-9.0.3 GLU_SHA=bd43fe12f374b1192eb15fe20e45ff456b9bc26ab57f0eee919f96ca0f8a330f
+if ! echo "$GLU_SHA  build/$GLU.tar.xz" | sha256sum -c --status 2>/dev/null; then
+    curl -sSfL --retry 3 -o build/$GLU.tar.xz https://archive.mesa3d.org/glu/$GLU.tar.xz
+    echo "$GLU_SHA  build/$GLU.tar.xz" | sha256sum -c --quiet
+fi
+rm -rf build/$GLU && tar -xf build/$GLU.tar.xz -C build
+podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src/build/$GLU "$IMAGE" sh -ec '
+    F="-O2 -w -include src/include/gluos.h -include GL/gl.h -include GL/glext.h -DNDEBUG -DLIBRARYBUILD -DRESOLVE_3D_TEXTURE_SUPPORT -Iinclude -Isrc/include -Isrc/libnurbs/internals -Isrc/libnurbs/interface -Isrc/libnurbs/nurbtess"
+    for f in $(grep -o "lib[a-z]*/[A-Za-z0-9/]*\.cc*" src/meson.build); do
+        case $f in *.cc) c=g++ ;; *) c=gcc ;; esac
+        echo "x86_64-w64-mingw32-$c $F -c -o $(echo ${f%.*} | tr / _).o src/$f"
+    done | xargs -P "$(nproc)" -I{} sh -c "{}"
+    x86_64-w64-mingw32-gcc -O2 -Wall -c -o unicode.o ../../glu32_unicode.c
+    x86_64-w64-mingw32-g++ -shared -s -static -Wl,--no-insert-timestamp -o ../glu32.dll *.o ../../glu32.def -lopengl32
+    x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o ../nurbstest.exe ../../tests/nurbstest.c \
+        -lglu32 -lopengl32 -lgdi32 -luser32'
+ls -l build/glu32.dll build/nurbstest.exe
+
 # Benchmark, stress test (tools/perf) and the tests of swfast.so, swregcache.c and swguard.c: the same .exe files also run on Windows
 podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" sh -c '
     x86_64-w64-mingw32-gcc -O2 -Wall -s -static-libgcc -Wl,--no-insert-timestamp -o build/swperf.exe perf/swperf.c \
