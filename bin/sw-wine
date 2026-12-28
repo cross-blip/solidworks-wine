@@ -398,6 +398,15 @@ if [ "${1:-}" = wine ] && [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -e "$BUILD/swtask
             'HKLM\Software\Classes\CLSID\{56FDF344-FD6D-11D0-958A-006097C9A090}\InprocServer32' /ve /d "C:\\windows\\system32\\$TB_WANT" /f >/dev/null 2>&1
 fi
 
+# glu32: Wine's own has no NURBS curves and ends SOLIDWORKS ("Assertion failed! dlls/glu32/glu.c") at the first
+# click of the spline tool. tools/build-pe.sh builds a complete one from Mesa's GLU; Wine takes a glu32.dll in
+# system32 that isn't its own over the built-in one.
+if [ "${1:-}" = wine ] && [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -e "$BUILD/glu32.dll" ] && [ -e "$WINEPREFIX/system.reg" ]; then
+    GLU_DLL="$WINEPREFIX/drive_c/windows/system32/glu32.dll"
+    # replace, never overwrite: a running SOLIDWORKS has the old file mapped
+    cmp -s "$BUILD/glu32.dll" "$GLU_DLL" || { cp "$BUILD/glu32.dll" "$GLU_DLL.new" && mv -f "$GLU_DLL.new" "$GLU_DLL"; }
+fi
+
 # Folders SOLIDWORKS hands to the Windows shell ("open"/"explore", e.g. showing where a file
 # is) open in Dolphin ($SW_FILE_MANAGER, else xdg-open) instead of Wine's file browser:
 # tools/swopenfolder.exe becomes the Folder class's open and explore command, and Wine's DDE
