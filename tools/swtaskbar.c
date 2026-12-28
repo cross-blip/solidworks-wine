@@ -51,6 +51,7 @@
 #define COBJMACROS
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
+#include <winternl.h>
 #include <objbase.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -188,6 +189,100 @@ static BOOL hook_thumbnails(HMODULE module)
         note("no PrintWindow import found", 0, 0);
     hook_import(GetModuleHandleW(L"sldappu.dll"), "user32.dll", "PrintWindow", print_window, (void **)&real_print_window);
     return TRUE;
+}
+
+/* SOLIDWORKS' built-in browser (SWCEFComWrapper.dll around Chromium) sizes the browser's window from the main
+   thread with SetWindowPos. The window belongs to a thread of the browser, so Wine sends it the new position and
+   waits for the answer, with no time limit: when that thread was stuck, SOLIDWORKS froze for good (Hans, Makers
+   2027). The same call is now made on a thread of its own, and the main thread waits for that, answering sent
+   messages as it did, but not for ever. While a call is still stuck, the next ones only leave the position for
+   the browser (SWP_ASYNCWINDOWPOS), which takes it when it goes on. */
+#define PANEL_WAIT 2000     /* ms; a healthy browser answers in a few */
+
+struct panel_pos { HWND hwnd, after; int x, y, cx, cy; UINT flags; DPI_AWARENESS_CONTEXT dpi; };
+
+static DWORD WINAPI panel_pos_thread(void *arg)
+{
+    struct panel_pos p = *(struct panel_pos *)arg;
+
+    HeapFree(GetProcessHeap(), 0, arg);
+    SetThreadDpiAwarenessContext(p.dpi);
+    return SetWindowPos(p.hwnd, p.after, p.x, p.y, p.cx, p.cy, p.flags);
+}
+
+static BOOL WINAPI panel_set_window_pos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags)
+{
+    static HANDLE stuck;        /* the call that didn't come back, and the thread it waits for */
+    static DWORD stuck_on;
+    DWORD owner = GetWindowThreadProcessId(hwnd, NULL), start, waited, ret = FALSE;
+    struct panel_pos *p;
+    HANDLE thread;
+    MSG msg;
+
+    if (!owner || owner == GetCurrentThreadId() || (flags & SWP_ASYNCWINDOWPOS))
+        return SetWindowPos(hwnd, after, x, y, cx, cy, flags);
+    if (stuck && WaitForSingleObject(stuck, 0) == WAIT_OBJECT_0)
+    {
+        CloseHandle(stuck);
+        stuck = NULL;
+        note("browser panel answers again", stuck_on, 0);
+    }
+    if ((stuck && stuck_on == owner) || !(p = HeapAlloc(GetProcessHeap(), 0, sizeof(*p))))
+        return SetWindowPos(hwnd, after, x, y, cx, cy, flags | SWP_ASYNCWINDOWPOS);
+    *p = (struct panel_pos){ hwnd, after, x, y, cx, cy, flags, GetThreadDpiAwarenessContext() };
+    if (!(thread = CreateThread(NULL, 0, panel_pos_thread, p, 0, NULL)))
+    {
+        HeapFree(GetProcessHeap(), 0, p);
+        return SetWindowPos(hwnd, after, x, y, cx, cy, flags | SWP_ASYNCWINDOWPOS);
+    }
+    for (start = GetTickCount(); (waited = GetTickCount() - start) < PANEL_WAIT;)
+    {
+        DWORD r = MsgWaitForMultipleObjects(1, &thread, FALSE, PANEL_WAIT - waited, QS_SENDMESSAGE);
+        if (r == WAIT_OBJECT_0)
+        {
+            GetExitCodeThread(thread, &ret);
+            CloseHandle(thread);
+            return ret;
+        }
+        if (r != WAIT_OBJECT_0 + 1) break;
+        PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);     /* the browser may ask us something first */
+    }
+    note("browser panel does not answer, not waiting for it", owner, 0);
+    if (stuck) CloseHandle(stuck);
+    stuck = thread;
+    stuck_on = owner;
+    return TRUE;
+}
+
+struct dll_notification { ULONG flags; const UNICODE_STRING *full, *base; void *module; ULONG size; };
+
+static void hook_panel(HMODULE module)
+{
+    void *real;
+    if (module && !hook_import(module, "user32.dll", "SetWindowPos", panel_set_window_pos, &real))
+        note("no SetWindowPos import found in the browser wrapper", 0, 0);
+}
+
+/* called with the loader's lock held, before the DLL runs */
+static void CALLBACK dll_loaded(ULONG reason, const struct dll_notification *dll, void *arg)
+{
+    static const WCHAR name[] = L"SWCEFComWrapper.dll";
+    if (reason == 1 && dll->base->Length == sizeof(name) - sizeof(WCHAR) &&
+        !_wcsnicmp(dll->base->Buffer, name, ARRAYSIZE(name) - 1))
+        hook_panel(dll->module);
+}
+
+/* the wrapper is loaded with the first browser panel, before or after this DLL */
+static void watch_panel(void)
+{
+    LONG (NTAPI *reg)(ULONG, void *, void *, void **) =
+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification");
+    static LONG once;
+    static void *cookie;
+
+    if (InterlockedExchange(&once, 1)) return;
+    if (!reg || reg(0, dll_loaded, NULL, &cookie)) note("can't watch for the browser wrapper", 0, 0);
+    hook_panel(GetModuleHandleW(L"SWCEFComWrapper.dll"));
 }
 
 /* a picture that is black all over says nothing: show the name instead */
@@ -1149,6 +1244,7 @@ static HRESULT WINAPI factory_CreateInstance(IClassFactory *iface, IUnknown *out
     if (outer) return CLASS_E_NOAGGREGATION;
     install_mru_hook();   /* SOLIDWORKS creates the taskbar object on its GUI thread */
     hook_thumbnails(GetModuleHandleW(L"sldwin7helperu.dll"));   /* before its first picture; RegisterTab tries again */
+    watch_panel();        /* a stuck browser panel must not freeze SOLIDWORKS */
     guard_install();      /* a fault ends the command, not SOLIDWORKS (swguard.c); SW_GUARD=0 leaves it out */
     {
         static LONG once;
