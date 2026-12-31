@@ -84,7 +84,7 @@ sudo dnf install wine winetricks bubblewrap gcc binutils python3 curl unzip p7zi
 git clone https://github.com/ezeren76neptune/solidworks-wine.git ~/solidworks-wine
 cd ~/solidworks-wine
 tools/build.sh       # the blobs injected into Wine's DLLs (needs gcc, binutils)
-tools/build-pe.sh    # swfiledlg.dll, swtaskbar.dll, swplaces.dll, swopenfolder.exe, swmonitors.exe, autoattach.exe (MinGW in a podman container)
+tools/build-pe.sh    # swfiledlg.dll, swtaskbar.dll, swplaces.dll, swopenfolder.exe, swmonitors.exe, autoattach.exe, glu32.dll (MinGW in a podman container)
 ```
 
 **3. Pick a prefix.** The default is `~/solidworks-wine/prefix`. To keep both editions, give each its own and export it before every command of that edition:

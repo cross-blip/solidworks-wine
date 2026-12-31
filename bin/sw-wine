@@ -49,6 +49,13 @@ export WINEDEBUG="${WINEDEBUG:--all}"
 # NVIDIA too, opening a part hung.
 # A per-machine default (e.g. "software") can live in ~/.config/sw-wine/gpu; SW_GPU= still wins.
 SW_GPU="${SW_GPU:-$(cat "$HOME/.config/sw-wine/gpu" 2>/dev/null)}"
+# Which device draws the embedded web panels (DXVK), per machine, in ~/.config/sw-wine/panels. One desktop needs "llvmpipe" (the processor):
+# on its Intel graphics the panels' swapchain failed without end (615,000 times in 10 h), each try left objects in Xwayland, and SOLIDWORKS
+# became ten times slower (measured 2026-12-25); on NVIDIA, opening a part hung (see above).
+if [ -z "${DXVK_FILTER_DEVICE_NAME:-}" ] && [ -s "$HOME/.config/sw-wine/panels" ]; then export DXVK_FILTER_DEVICE_NAME="$(cat "$HOME/.config/sw-wine/panels")"; fi
+# llvmpipe shares its pictures with Xwayland as shared memory and left 1.6 MB behind about ten times per part built or opened (2,645 pieces, 4.2 GB,
+# after 280 parts, 2026-12-25); without shared memory it sends them over the socket. Checked the same day: 54 parts built, no pieces left, Xwayland flat at 505 MB.
+[ "${DXVK_FILTER_DEVICE_NAME:-}" = llvmpipe ] && export MESA_VK_WSI_DEBUG="${MESA_VK_WSI_DEBUG:-noshm}"
 if [ "$SW_GPU" = software ]; then
     # SW_GPU=software: Mesa llvmpipe for OpenGL. For a desktop whose only GPU is NVIDIA: there NVIDIA's
     # GLX takes the default mode too and rejects Wine's memory-DC pbuffer pairing (FIXES.md, "disappears
@@ -396,6 +403,15 @@ if [ "${1:-}" = wine ] && [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -e "$BUILD/swtask
     grep -i -A3 -F '[Software\\Classes\\CLSID\\{56FDF344-FD6D-11D0-958A-006097C9A090}\\InprocServer32]' "$WINEPREFIX/system.reg" | grep -qi "$TB_WANT" ||
         SW_FOLDER_SYNCING=1 SW_WV2_SYNCING=1 SW_FILEDLG_SYNCING=1 SW_PLACES_SYNCING=1 SW_NV_REG=1 "$0" wine reg add \
             'HKLM\Software\Classes\CLSID\{56FDF344-FD6D-11D0-958A-006097C9A090}\InprocServer32' /ve /d "C:\\windows\\system32\\$TB_WANT" /f >/dev/null 2>&1
+fi
+
+# glu32: Wine's own has no NURBS curves and ends SOLIDWORKS ("Assertion failed! dlls/glu32/glu.c") at the first
+# click of the spline tool. tools/build-pe.sh builds a complete one from Mesa's GLU; Wine takes a glu32.dll in
+# system32 that isn't its own over the built-in one.
+if [ "${1:-}" = wine ] && [ -z "${SW_FOLDER_SYNCING:-}" ] && [ -e "$BUILD/glu32.dll" ] && [ -e "$WINEPREFIX/system.reg" ]; then
+    GLU_DLL="$WINEPREFIX/drive_c/windows/system32/glu32.dll"
+    # replace, never overwrite: a running SOLIDWORKS has the old file mapped
+    cmp -s "$BUILD/glu32.dll" "$GLU_DLL" || { cp "$BUILD/glu32.dll" "$GLU_DLL.new" && mv -f "$GLU_DLL.new" "$GLU_DLL"; }
 fi
 
 # Folders SOLIDWORKS hands to the Windows shell ("open"/"explore", e.g. showing where a file
