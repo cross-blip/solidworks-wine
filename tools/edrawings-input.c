@@ -1,8 +1,8 @@
-/* Keep the eDrawings 2027 WPF toolbar interactive while allowing the native
- * view underneath it to receive mouse input under Wine. */
+/* Optional eDrawings 2027 mouse input and named Wine desktop sizing helpers. */
 #include <windows.h>
 #include <tlhelp32.h>
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 
 struct target
@@ -179,23 +179,103 @@ done:
     if (applied) DeleteObject(applied);
 }
 
+struct viewer_window
+{
+    DWORD pid;
+    HWND window;
+};
+
+static BOOL CALLBACK find_maximized_viewer(HWND window, LPARAM data)
+{
+    struct viewer_window *target = (struct viewer_window *)data;
+
+    if (!belongs_to(window, target->pid) || !IsWindowVisible(window) ||
+        IsIconic(window) || !IsZoomed(window) || GetWindow(window, GW_OWNER) ||
+        (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))
+        return TRUE;
+    if (target->window)
+    {
+        target->window = NULL; /* Ambiguous: leave both windows alone. */
+        return FALSE;
+    }
+    target->window = window;
+    return TRUE;
+}
+
+static void fit_viewer(DWORD pid, LONG width, LONG height)
+{
+    struct viewer_window target = { .pid = pid };
+    HWND desktop = GetDesktopWindow();
+    POINT origin = {0};
+    RECT current;
+
+    EnumWindows(find_maximized_viewer, (LPARAM)&target);
+    if (!target.window || !ClientToScreen(desktop, &origin) ||
+        !GetWindowRect(target.window, &current))
+        return;
+    if (current.left == origin.x && current.top == origin.y &&
+        current.right - current.left == width && current.bottom - current.top == height)
+        return;
+
+    SetWindowPos(target.window, NULL, origin.x, origin.y, width, height,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+}
+
+/* For each X11 client size on stdin, report the actual Wine desktop size on stdout.
+ * A 0 0 request only samples the desktop, for example while the outer window is hidden. */
+static int fit_desktop(DWORD pid, HANDLE process)
+{
+    char line[64], extra;
+    LONG x_width, x_height;
+
+    while (fgets(line, sizeof(line), stdin))
+    {
+        RECT bounds;
+        LONG width, height;
+
+        if (WaitForSingleObject(process, 0) != WAIT_TIMEOUT) return 0;
+        if (!strchr(line, '\n') || sscanf(line, "%ld %ld %c", &x_width, &x_height, &extra) != 2 ||
+            x_width < 0 || x_height < 0 || x_width > 65535 || x_height > 65535)
+            return 2;
+        if (!GetClientRect(GetDesktopWindow(), &bounds)) return 2;
+        width = bounds.right - bounds.left;
+        height = bounds.bottom - bounds.top;
+        if (width > 0 && height > 0 && x_width > 0 && x_height > 0)
+            fit_viewer(pid, min(width, x_width), min(height, x_height));
+        if (printf("%ld %ld\n", width, height) < 0 || fflush(stdout) == EOF)
+            return 2;
+    }
+    return ferror(stdin) ? 2 : 0;
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     struct clipping clip = {0};
     HANDLE process, mutex;
     DWORD pid;
     WCHAR mutex_name[64];
+    BOOL fit = argc > 1 && !wcscmp(argv[1], L"--fit-desktop");
+    int result = 0;
 
-    if (argc > 2)
+    if (fit ? argc != 3 : argc > 2)
     {
-        fputs("Usage: edrawings-input.exe [Wine desktop name]\n", stderr);
+        fputs("Usage: edrawings-input.exe [Wine desktop name]\n"
+              "       edrawings-input.exe --fit-desktop <Wine desktop name> (used by edrawings-window.py)\n", stderr);
         return 2;
     }
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (argc == 2)
+    if (argc > 1)
     {
-        HDESK desktop = OpenDesktopW(argv[1], 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
+        const WCHAR *name = argv[fit ? 2 : 1];
+        HDESK desktop;
+
+        if (fit && (!*name || !_wcsicmp(name, L"Default")))
+        {
+            fputs("Desktop sizing requires a named Wine virtual desktop.\n", stderr);
+            return 2;
+        }
+        desktop = OpenDesktopW(name, 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
         if (!desktop || !SetThreadDesktop(desktop))
         {
             fputs("Could not open the named Wine desktop.\n", stderr);
@@ -210,27 +290,33 @@ int wmain(int argc, WCHAR **argv)
         return 2;
     }
 
-    swprintf(mutex_name, ARRAYSIZE(mutex_name), L"Local\\edrawings-input-%lu", (unsigned long)pid);
+    swprintf(mutex_name, ARRAYSIZE(mutex_name), L"Local\\edrawings-%ls-%lu",
+             fit ? L"sizing" : L"input", (unsigned long)pid);
     mutex = CreateMutexW(NULL, FALSE, mutex_name);
     if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS)
     {
         if (mutex) CloseHandle(mutex);
         CloseHandle(process);
-        fputs("Could not start a second eDrawings input helper.\n", stderr);
+        fputs(fit ? "Could not start a second eDrawings sizing helper.\n" :
+                    "Could not start a second eDrawings input helper.\n", stderr);
         return 2;
     }
 
-    SetConsoleCtrlHandler(on_interrupt, TRUE);
-    while (!stop_requested && WaitForSingleObject(process, 0) == WAIT_TIMEOUT)
+    if (fit)
+        result = fit_desktop(pid, process);
+    else
     {
-        struct target target = { .pid = pid };
-        EnumWindows(find_overlay, (LPARAM)&target);
-        update_region(&clip, &target);
-        if (WaitForSingleObject(process, 180) != WAIT_TIMEOUT) break;
+        SetConsoleCtrlHandler(on_interrupt, TRUE);
+        while (!stop_requested && WaitForSingleObject(process, 0) == WAIT_TIMEOUT)
+        {
+            struct target target = { .pid = pid };
+            EnumWindows(find_overlay, (LPARAM)&target);
+            update_region(&clip, &target);
+            if (WaitForSingleObject(process, 180) != WAIT_TIMEOUT) break;
+        }
+        restore_region(&clip, pid);
     }
-
-    restore_region(&clip, pid);
     CloseHandle(mutex);
     CloseHandle(process);
-    return 0;
+    return result;
 }
